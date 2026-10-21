@@ -1,0 +1,318 @@
+// Simulation core: virtual time, Timer3 + ISR emulation, ports, and the
+// Serial / SD / Wire / EEPROM / Keypad / Servo stub implementations.
+#include "Arduino.h"
+#include "Servo.h"
+#include "Wire.h"
+#include "SD.h"
+#include "EEPROM.h"
+#include "Keypad.h"
+
+// ---- provided by the plant (sim_main.cpp) -------------------------------------
+int plant_analog(uint8_t pin);
+void plant_step(int dir, bool driverEnabled);
+void plant_update(uint32_t us);
+bool plant_as5600_present();
+bool plant_magnet();
+uint16_t plant_as5600_raw();
+void (*g_timer3Isr)(void) = nullptr;   // set by the harness to the firmware ISR
+char g_keyDown = 0;
+static std::multimap<uint64_t, std::function<void()>> s_events;
+void sim_at(uint64_t atUs, std::function<void()> f) { s_events.emplace(atUs, std::move(f)); }
+
+// ---- globals ---------------------------------------------------------------------
+uint64_t g_simUs = 0;
+HardwareSerial Serial;
+TwoWire Wire;
+SDClass SD;
+SimFs g_fs;
+EEPROMClass EEPROM;
+std::deque<char> g_keyQueue;
+int g_servoPulse[70];
+bool g_servoAttached[70];
+std::vector<std::pair<uint64_t, std::string>> g_serialLines;
+bool g_echo = false;
+std::mt19937 g_simRng(12345);
+
+volatile uint8_t TCCR3A, TCCR3B, TIFR3, TIMSK3;
+volatile uint16_t TCNT3, ICR3;
+volatile uint8_t g_portB = 0;
+static volatile uint8_t s_portDummy = 0;
+static uint8_t s_pins[70];
+
+static bool s_intEnabled = true;
+static bool s_inIsr = false;
+static bool s_isrPending = false;
+static uint8_t s_tickFrac = 0;
+static uint32_t s_plantAcc = 0;
+static uint64_t s_txDrainUs = 0;
+static std::string s_lineBuf;
+uint64_t g_isrCount = 0;
+
+static void fireIsr() {
+  s_inIsr = true;
+  const bool prev = s_intEnabled;
+  s_intEnabled = false;
+  g_isrCount++;
+  if (g_timer3Isr) g_timer3Isr();
+  s_intEnabled = prev;
+  s_inIsr = false;
+}
+
+static void servicePending() {
+  if (s_isrPending && s_intEnabled && !s_inIsr) {
+    s_isrPending = false;
+    fireIsr();
+  }
+}
+
+static void timerTick() {
+  if ((TCCR3B & 0x07) == 0) return;
+  if (TCNT3 >= ICR3) {
+    TCNT3 = 0;
+    if (TIMSK3 & _BV(ICIE3)) {
+      if (s_intEnabled && !s_inIsr) fireIsr();
+      else s_isrPending = true;
+    }
+  } else {
+    TCNT3 = TCNT3 + 1;
+  }
+  servicePending();
+}
+
+void sim_consume(uint32_t us) {
+  while (us--) {
+    g_simUs++;
+    if (++s_tickFrac >= 4) { s_tickFrac = 0; timerTick(); } // clk/64 = 4 us per tick
+    if (++s_plantAcc >= 250) { s_plantAcc = 0; plant_update(250); }
+    while (!s_events.empty() && s_events.begin()->first <= g_simUs) {
+      auto f = s_events.begin()->second;
+      s_events.erase(s_events.begin());
+      f();
+    }
+  }
+}
+
+SimSREG SREG;
+SimSREG::operator uint8_t() const { return s_intEnabled ? 0x80 : 0x00; }
+SimSREG& SimSREG::operator=(uint8_t v) {
+  s_intEnabled = (v & 0x80) != 0;
+  servicePending();
+  return *this;
+}
+void cli() { s_intEnabled = false; }
+void sei() { s_intEnabled = true; servicePending(); }
+
+uint32_t millis() { sim_consume(1); return (uint32_t)(g_simUs / 1000); }
+uint32_t micros() { sim_consume(1); return (uint32_t)g_simUs; }
+void delay(uint32_t ms) { sim_consume(ms * 1000); }
+void delayMicroseconds(unsigned int us) { sim_consume(us); }
+int analogRead(uint8_t pin) { sim_consume(112); return plant_analog(pin); }
+void pinMode(uint8_t, uint8_t) { sim_consume(2); }
+
+uint8_t digitalPinToPort(uint8_t pin) { return ((pin >= 10 && pin <= 13) || (pin >= 50 && pin <= 53)) ? 2 : 1; }
+uint8_t digitalPinToBitMask(uint8_t pin) {
+  switch (pin) {
+    case 10: return 0x10; case 11: return 0x20; case 12: return 0x40; case 13: return 0x80;
+    case 53: return 0x01; case 52: return 0x02; case 51: return 0x04; case 50: return 0x08;
+    default: return (uint8_t)(1u << (pin % 8));
+  }
+}
+volatile uint8_t* portOutputRegister(uint8_t port) { return port == 2 ? &g_portB : &s_portDummy; }
+
+void digitalWrite(uint8_t pin, uint8_t val) {
+  sim_consume(4);
+  if (digitalPinToPort(pin) == 2) {
+    // Sketches that bit-bang STEP with digitalWrite: rising edge = one step.
+    if (pin == 10 && val && !(g_portB & 0x10)) plant_step((g_portB & 0x20) ? +1 : -1, (g_portB & 0x40) == 0);
+    const bool prev = s_intEnabled;           // real digitalWrite is interrupt-safe
+    s_intEnabled = false;
+    if (val) g_portB = g_portB | digitalPinToBitMask(pin);
+    else g_portB = g_portB & (uint8_t)~digitalPinToBitMask(pin);
+    s_intEnabled = prev;
+  }
+  s_pins[pin] = val;
+}
+int digitalRead(uint8_t pin) { return s_pins[pin]; }
+
+// Called from the step ISR between STEP high and STEP low.
+void sim_delay_cycles(unsigned long) {
+  if (g_portB & 0x10) {
+    const int dir = (g_portB & 0x20) ? +1 : -1;
+    plant_step(dir, (g_portB & 0x40) == 0);
+  }
+  sim_consume(2);
+}
+
+char* dtostrf(double v, signed char width, unsigned char prec, char* buf) {
+  sprintf(buf, "%*.*f", width, prec, v);
+  return buf;
+}
+char* ultoa(unsigned long v, char* buf, int) { sprintf(buf, "%lu", v); return buf; }
+char* sim_strtok_r(char* s, const char* delim, char** save) {
+  if (!s) s = *save;
+  if (!s) return nullptr;
+  s += strspn(s, delim);
+  if (!*s) { *save = s; return nullptr; }
+  char* e = s + strcspn(s, delim);
+  if (*e) { *e = 0; *save = e + 1; } else *save = e;
+  return s;
+}
+
+// ---- Serial: 115200 baud, 64-byte TX buffer (blocks when full) -----------------
+size_t HardwareSerial::write(uint8_t c) {
+  const uint64_t now = g_simUs;
+  if (s_txDrainUs < now) s_txDrainUs = now;
+  s_txDrainUs += 87;
+  const uint64_t queued = (s_txDrainUs - now) / 87;
+  if (queued > 64) sim_consume((uint32_t)((queued - 64) * 87));
+  if (c == '\n') {
+    g_serialLines.push_back({g_simUs, s_lineBuf});
+    if (g_echo) printf("    [%9.3f] %s\n", g_simUs / 1e6, s_lineBuf.c_str());
+    s_lineBuf.clear();
+  } else if (c != '\r') {
+    s_lineBuf += (char)c;
+  }
+  return 1;
+}
+
+// ---- Wire + AS5600 -------------------------------------------------------------------
+uint8_t TwoWire::endTransmission(bool) {
+  sim_consume(250);
+  if (addr_ != 0x36 || !plant_as5600_present()) return 2;
+  if (txLen_ >= 1) reg_ = tx_[0];
+  return 0;
+}
+uint8_t TwoWire::requestFrom(uint8_t addr, uint8_t n) {
+  sim_consume(100 + 90u * n);
+  rxLen_ = rxPos_ = 0;
+  if (addr != 0x36 || !plant_as5600_present()) return 0;
+  const uint16_t raw = plant_as5600_raw();
+  for (uint8_t i = 0; i < n && i < sizeof(rx_); ++i) {
+    const uint8_t r = (uint8_t)(reg_ + i);
+    uint8_t v = 0;
+    if (r == 0x0B) v = plant_magnet() ? 0x20 : 0x10;
+    else if (r == 0x0C) v = (uint8_t)(raw >> 8);
+    else if (r == 0x0D) v = (uint8_t)(raw & 0xFF);
+    else if (r == 0x1A) v = 128;
+    rx_[rxLen_++] = v;
+  }
+  return n;
+}
+
+// ---- SD ------------------------------------------------------------------------------
+static std::string norm(const char* p) {
+  std::string s(p ? p : "");
+  while (!s.empty() && s[0] == '/') s.erase(0, 1);
+  for (auto& ch : s) ch = (char)toupper((unsigned char)ch);
+  return s;
+}
+
+bool SDClass::begin(uint8_t) {
+  sim_consume(g_fs.present ? 30000 : 400000);
+  return g_fs.present && !g_fs.initFails;
+}
+
+// ---- SPI: raw card protocol for low-level probes --------------------------------------
+#include "SPI.h"
+SPIClass SPI;
+bool g_spiLoopback = false;
+static int s_spiIdx = 0;
+uint8_t sim_spi_transfer(uint8_t b) {
+  sim_consume(4);
+  if (g_spiLoopback) return b;
+  if (g_portB & 0x01) { s_spiIdx = 0; return 0xFF; }   // card deselected
+  if (!g_fs.present) return 0xFF;
+  return (++s_spiIdx == 8) ? 0x01 : 0xFF;             // R1 "idle" after CMD0
+}
+File SDClass::open(const char* path, uint8_t mode) {
+  sim_consume(1500);
+  if (!g_fs.present) return File();
+  const std::string n = norm(path);
+  if (n.empty()) return File("/", mode, true);
+  if (!(mode & 0x02)) {
+    if (!g_fs.files.count(n)) return File();
+    return File(n, mode, false);
+  }
+  g_fs.files[n];
+  return File(n, mode, false);
+}
+bool SDClass::exists(const char* path) {
+  sim_consume(400);
+  return g_fs.present && g_fs.files.count(norm(path)) > 0;
+}
+bool SDClass::remove(const char* path) {
+  sim_consume(1500);
+  if (!g_fs.present) return false;
+  return g_fs.files.erase(norm(path)) > 0;
+}
+
+size_t File::write(const uint8_t* b, size_t n) {
+  if (!open_ || dir_ || !(mode_ & 0x02) || !g_fs.present) { setWriteError(); return 0; }
+  if (g_fs.writeBudget >= 0) {
+    if ((long)n > g_fs.writeBudget) { g_fs.writeBudget = 0; setWriteError(); return 0; }
+    g_fs.writeBudget -= (long)n;
+  }
+  std::string& s = g_fs.files[name_];
+  const size_t before = s.size();
+  s.append(reinterpret_cast<const char*>(b), n);
+  pos_ = (uint32_t)s.size();
+  sim_consume((uint32_t)(n * 2));
+  if (before / 512 != s.size() / 512) {
+    sim_consume(1500);
+    std::uniform_real_distribution<double> u(0, 1);
+    if (u(g_simRng) < g_fs.spikeProb) sim_consume(g_fs.spikeUs);
+  }
+  return n;
+}
+int File::read() {
+  if (!open_ || dir_ || !g_fs.present) return -1;
+  auto it = g_fs.files.find(name_);
+  if (it == g_fs.files.end() || pos_ >= it->second.size()) return -1;
+  if (pos_ % 512 == 0) sim_consume(1000);
+  sim_consume(3);
+  return (uint8_t)it->second[pos_++];
+}
+int File::read(void* buf, uint16_t n) {
+  uint8_t* p = static_cast<uint8_t*>(buf);
+  int k = 0;
+  while (k < n) {
+    const int c = read();
+    if (c < 0) break;
+    p[k++] = (uint8_t)c;
+  }
+  return k == 0 && n > 0 ? -1 : k;
+}
+int File::available() { return (int)(size() - pos_); }
+bool File::seek(uint32_t p) {
+  sim_consume(200);
+  if (!open_ || p > size()) return false;
+  pos_ = p;
+  return true;
+}
+uint32_t File::size() const {
+  auto it = g_fs.files.find(name_);
+  return it == g_fs.files.end() ? 0 : (uint32_t)it->second.size();
+}
+void File::flush() {
+  sim_consume(3000);
+  if (!g_fs.present && open_ && (mode_ & 0x02)) setWriteError();
+}
+File File::openNextFile() {
+  if (!dir_ || dirIdx_ >= g_fs.files.size()) return File();
+  auto it = g_fs.files.begin();
+  std::advance(it, dirIdx_++);
+  return File(it->first, FILE_READ, false);
+}
+
+// ---- reset for a simulated power cycle ------------------------------------------------
+void sim_hw_reset() {
+  for (int i = 0; i < 70; ++i) { g_servoAttached[i] = false; g_servoPulse[i] = 0; s_pins[i] = 0; }
+  TCCR3A = TCCR3B = TIFR3 = TIMSK3 = 0;
+  TCNT3 = 0;
+  ICR3 = 0;
+  g_portB = 0;             // pins high-Z -> treat as LOW
+  s_intEnabled = true;
+  s_isrPending = false;
+  Serial.in.clear();
+  g_keyQueue.clear();
+}
