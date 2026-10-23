@@ -386,6 +386,10 @@ static void testStepper() {
   CHECK(l && fabs(spd - bp.spdTrue) / bp.spdTrue < 0.03, "measured %.3f steps/deg (true %.3f = 200 x 1/16 x 2:1 belt)",
         spd, bp.spdTrue);
   CHECK(findLine("step direction reversed", m) != nullptr, "reversed DIR wiring detected and corrected");
+  {
+    extern long g_shortPulses;
+    CHECK(g_shortPulses == 0 && bp.steps > 0, "all %ld step pulses long enough for the TB6600 (>= 2.5 us)", (long)bp.steps);
+  }
   CHECK(fabs(bp.theta - start) < 0.5 && !driverEnabled(), "base back at its start (%.2f deg off), driver off",
         bp.theta - start);
   m = mark();
@@ -577,7 +581,7 @@ static void testEstop() {
     if (!tServoStop && allStop) tServoStop = g_simUs;
   }
   CHECK(R->state() == SystemState::IDLE, "state IDLE after #");
-  CHECK(tStepOff && (tStepOff - tKey) < 20000, "A4988 disabled %.1f ms after #", (tStepOff - tKey) / 1000.0);
+  CHECK(tStepOff && (tStepOff - tKey) < 20000, "TB6600 disabled %.1f ms after #", (tStepOff - tKey) / 1000.0);
   CHECK(tServoStop && (tServoStop - tKey) < 20000, "servo outputs at stopPWM %.1f ms after #", (tServoStop - tKey) / 1000.0);
   const double snap[5] = {sp[0].theta, sp[1].theta, sp[2].theta, sp[3].theta, bp.theta};
   runMs(2000);
@@ -715,7 +719,7 @@ static void testWatchdogs() {
   runUntil("!!! ERROR", m, 12000);
   CHECK(findLine("mismatch", m) || findLine("following", m), "lost steps on base -> ERROR");
   dumpSince(m + 1, 2);
-  CHECK(!driverEnabled(), "A4988 disabled");
+  CHECK(!driverEnabled(), "TB6600 disabled");
   bp.slip = 0;
   key('*');
 }

@@ -69,7 +69,7 @@ struct EncoderConfig {
 
 struct StepperConfig {
   uint16_t stepsPerRev;   // [HW] full steps per motor revolution (1.8 deg -> 200)
-  uint8_t  microstepping; // [HW] MUST match A4988 MS1..MS3 wiring
+  uint8_t  microstepping; // [HW] TB6600 DIP switches SW1..SW3 (informative: "cal step auto" measures steps/deg)
   uint8_t  invertDir;     // 1: swap DIR polarity so +steps = +joint angle
   float    gearRatio;     // [HW] motor revolutions per joint revolution
   float    minAngle;      // joint limits (deg), must lie inside (-180, 180)

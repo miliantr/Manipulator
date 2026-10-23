@@ -537,7 +537,7 @@ void SerialConsole::calStepper(char** t, uint8_t n) {
     c.stepsPerRev = (uint16_t)v; stepSprSet_ = true; c.stepsPerDegMeasured = 0;   // manual config wins
   } else if (!strcmp(what, "micro")) {
     const uint8_t m = (uint8_t)v;
-    if (v != m || !(m == 1 || m == 2 || m == 4 || m == 8 || m == 16)) { err(F("A4988 microstepping: 1,2,4,8,16")); return; }
+    if (v != m || !(m == 1 || m == 2 || m == 4 || m == 8 || m == 16 || m == 32)) { err(F("TB6600 microstepping: 1,2,4,8,16,32")); return; }
     c.microstepping = m; stepMicroSet_ = true; c.stepsPerDegMeasured = 0;
   } else if (!strcmp(what, "gear")) {
     if (v < 0.01f || v > 1000) { err(F("gear 0.01..1000")); return; }

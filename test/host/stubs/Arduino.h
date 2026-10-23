@@ -77,6 +77,9 @@ extern volatile uint16_t TCNT3, ICR3;
 #define ISR(vec) void vec(void)
 void sim_delay_cycles(unsigned long n);
 #define __builtin_avr_delay_cycles(n) sim_delay_cycles(n)
+#ifndef F_CPU
+#define F_CPU 16000000UL
+#endif
 uint8_t digitalPinToPort(uint8_t pin);
 uint8_t digitalPinToBitMask(uint8_t pin);
 volatile uint8_t* portOutputRegister(uint8_t port);

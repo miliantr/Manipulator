@@ -1,7 +1,7 @@
 // =============================================================================
 // RobotArm5Axis - closed-loop teaching-and-playback firmware
 // Arduino Mega 2560, 4x continuous-rotation servo + pot feedback,
-// 1x NEMA17/A4988 base + AS5600 feedback, microSD trajectory storage,
+// 1x NEMA17/TB6600 base + AS5600 feedback, microSD trajectory storage,
 // 4x4 keypad, EEPROM calibration, Serial diagnostics @115200.
 //
 // Libraries: Servo, Wire, SPI, SD, EEPROM (bundled) + Keypad (Mark Stanley,
@@ -12,9 +12,9 @@
 RobotController robot;
 
 void setup() {
-  // Very first action: keep the A4988 disabled (ENABLE is active LOW).
+  // Very first action: keep the TB6600 disabled (see STEPPER_COMMON_ANODE).
+  digitalWrite(PIN_ENABLE, STEPPER_ENA_OFF);
   pinMode(PIN_ENABLE, OUTPUT);
-  digitalWrite(PIN_ENABLE, HIGH);
   robot.begin();
 }
 

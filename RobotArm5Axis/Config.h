@@ -19,9 +19,23 @@
 // -----------------------------------------------------------------------------
 static const uint8_t PIN_SERVO[4]       = {6, 7, 8, 9};      // continuous-rotation servos
 static const uint8_t PIN_POT[4]         = {A0, A1, A2, A3};  // joint position pots
-static const uint8_t PIN_STEP           = 10;                // A4988 STEP   (PB4)
-static const uint8_t PIN_DIR            = 11;                // A4988 DIR    (PB5)
-static const uint8_t PIN_ENABLE         = 12;                // A4988 ENABLE (PB6), active LOW
+static const uint8_t PIN_STEP           = 10;                // TB6600 PUL+  (PB4)
+static const uint8_t PIN_DIR            = 11;                // TB6600 DIR+  (PB5)
+static const uint8_t PIN_ENABLE         = 12;                // TB6600 ENA+  (PB6)
+
+// TB6600 inputs are optocouplers (PUL+/PUL-, DIR+/DIR-, ENA+/ENA-).
+// Recommended "common cathode" wiring: PUL-, DIR-, ENA- to Mega GND and
+// PUL+ = D10, DIR+ = D11, ENA+ = D12. A HIGH pin then switches the optocoupler
+// on; ENA on = driver OFF (motor free), so ENA HIGH = disabled.
+// "Common anode" wiring (PUL+, DIR+, ENA+ to 5 V; PUL-, DIR-, ENA- to the
+// pins) inverts every level: set this to true for it.
+// ENA must be connected: without it the driver is always on and a stop
+// cannot release the motor.
+static const bool    STEPPER_COMMON_ANODE = false;
+static const uint8_t STEPPER_ENA_OFF    = STEPPER_COMMON_ANODE ? LOW : HIGH;  // driver disabled
+static const uint8_t STEPPER_ENA_ON     = STEPPER_COMMON_ANODE ? HIGH : LOW;  // driver enabled
+static const uint8_t STEPPER_PUL_IDLE   = STEPPER_COMMON_ANODE ? HIGH : LOW;
+static const uint8_t STEPPER_PULSE_US   = 5;    // TB6600 needs >= 2.5 us (optocoupler)
 static const uint8_t PIN_SD_CS          = 53;                // SD chip select = hardware SS
 static const uint8_t PIN_KEYPAD_ROWS[4] = {22, 23, 24, 25};
 static const uint8_t PIN_KEYPAD_COLS[4] = {26, 27, 28, 29};
@@ -128,7 +142,7 @@ static const float    LIMIT_VIOLATION_DEG   = 5.0f;  // actual beyond limit by t
 static const float    AT_TARGET_FACTOR      = 2.0f;  // "at target" = |err| <= factor*deadband
 
 // -----------------------------------------------------------------------------
-// Stepper (A4988) step generation - Timer3, CTC mode 12 (TOP = ICR3), clk/64
+// Stepper (TB6600) step generation - Timer3, CTC mode 12 (TOP = ICR3), clk/64
 // -----------------------------------------------------------------------------
 static const float    STEPPER_TIMER_HZ     = 250000.0f; // 16 MHz / 64
 static const float    STEPPER_MIN_SPS      = 20.0f;     // slowest pulse rate (crawl)

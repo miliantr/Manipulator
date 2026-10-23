@@ -14,7 +14,7 @@ RobotController::RobotController() : console_(*this) {}
 // Start-up
 // =============================================================================
 void RobotController::begin() {
-  // Actuators safe first: A4988 disabled, no servo pulses.
+  // Actuators safe first: TB6600 disabled, no servo pulses.
   stepper_.begin();
 
   Serial.begin(115200);
@@ -544,7 +544,7 @@ void RobotController::cancel() {
 
 void RobotController::stopAllActuators() {
   for (uint8_t i = 0; i < NUM_SERVO_JOINTS; ++i) servos_[i].stop();
-  base_.disable();   // halts pulses and sets A4988 ENABLE high
+  base_.disable();   // halts pulses and disables the TB6600 (ENA)
 }
 
 void RobotController::releaseAll() {

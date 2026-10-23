@@ -8,7 +8,7 @@ select board "Arduino Mega or Mega 2560", upload, open Serial Monitor at
 Libraries: Servo, Wire, SPI, SD, EEPROM (bundled with the IDE)
            Keypad by Mark Stanley, Alexander Brevig (Library Manager)
 
-Run them in this order. T01-T06 never move anything (A4988 disabled, no
+Run them in this order. T01-T06 never move anything (TB6600 disabled, no
 servo pulses). T07-T08 move actuators - have the power switch within reach.
 
  T01_SystemCheck  One-shot PASS/WARN/FAIL check of pots, AS5600, SD card,
@@ -41,11 +41,12 @@ servo pulses). T07-T08 move actuators - have the power switch within reach.
                   Auto-stop: 15 s without command, pot outside guard band
                   (set with "g LO HI"), "x" or empty line.
 
- T08_StepperTest  A4988 enable/disable, trapezoidal moves in steps or degrees,
+ T08_StepperTest  TB6600 enable/disable, trapezoidal moves in steps or degrees,
                   speed/acceleration, DIR reversal. After every move the
                   commanded angle is compared with the AS5600 and the
                   effective steps per joint revolution is printed.
-                  SET THE A4988 CURRENT LIMIT (Vref) FOR YOUR MOTOR FIRST.
+                  SET THE TB6600 CURRENT (SW4..SW6) FOR YOUR MOTOR FIRST.
+                  Wiring: PUL-, DIR-, ENA- to GND; PUL+ D10, DIR+ D11, ENA+ D12.
                   "x" or empty line = halt + disable.
 
 Values to write down for the main firmware calibration:
@@ -57,7 +58,7 @@ Values to write down for the main firmware calibration:
 Verified without hardware
 -------------------------
 All eight sketches were compiled unchanged against a simulated robot (servos
-with offset neutral points, pots, NEMA17 + A4988, AS5600, SD card, keypad) and
+with offset neutral points, pots, NEMA17 + TB6600, AS5600, SD card, keypad) and
 driven by scripted tests (including the fault cases).
 To re-run (e.g. after editing a sketch), from the repository root:
   test\host\run_sketch_tests.cmd

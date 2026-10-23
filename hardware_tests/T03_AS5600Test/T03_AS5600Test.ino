@@ -1,6 +1,6 @@
 // =============================================================================
 // T03_AS5600Test - AS5600 magnetic encoder on the base axis (I2C D20/D21).
-// Nothing is driven: turn the base BY HAND (A4988 is kept disabled).
+// Nothing is driven: turn the base BY HAND (TB6600 is kept disabled).
 //
 // Shows: I2C scan, raw angle (0..4095), degrees, unwrapped multi-turn angle
 // relative to a software zero, magnet status (MD/ML/MH), AGC, magnitude,

@@ -134,13 +134,15 @@ void digitalWrite(uint8_t pin, uint8_t val) {
 }
 int digitalRead(uint8_t pin) { return s_pins[pin]; }
 
-// Called from the step ISR between STEP high and STEP low.
-void sim_delay_cycles(unsigned long) {
+// Called from the step ISR between STEP high and STEP low. The TB6600's
+// optocoupler inputs ignore pulses shorter than 2.5 us (40 cycles at 16 MHz).
+long g_shortPulses = 0;
+void sim_delay_cycles(unsigned long n) {
   if (g_portB & 0x10) {
-    const int dir = (g_portB & 0x20) ? +1 : -1;
-    plant_step(dir, (g_portB & 0x40) == 0);
+    if (n + 8 < 40) g_shortPulses++;           // + the cycles before the delay
+    else plant_step((g_portB & 0x20) ? +1 : -1, (g_portB & 0x40) == 0);
   }
-  sim_consume(2);
+  sim_consume((n + 15) / 16);
 }
 
 char* dtostrf(double v, signed char width, unsigned char prec, char* buf) {

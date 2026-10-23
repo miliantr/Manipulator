@@ -140,7 +140,7 @@ void BaseAxisController::updateAutoCal() {
     } else if (!stepper_->isMoving()) {
       Serial.print(F("Base calibration FAILED - ")); Serial.print(BCAL_MAX_STEPS);
       Serial.print(F(" steps but the AS5600 saw only ")); Serial.print(moved, 2);
-      Serial.println(F(" deg: motor not turning (VMOT, A4988 current limit, wiring) or magnet not on this axis."));
+      Serial.println(F(" deg: motor not turning (TB6600 supply, current DIP switches, ENA/PUL/DIR wiring) or magnet not on this axis."));
       disable();
     }
     return;

@@ -25,8 +25,8 @@ ISR(TIMER3_CAPT_vect) {
   const int8_t d = s_dir;
   if (d == 0) return;
   if (d != s_dirApplied) {
-    // Change DIR and skip this period: guarantees the A4988 DIR setup time
-    // (>= 200 ns) before the next STEP edge.
+    // Change DIR and skip this period: guarantees the TB6600 DIR setup time
+    // (>= 5 us) before the next STEP edge (one period >= 250 us).
     const bool level = (d > 0) != s_invertDir;
     if (level) *s_dirPort |= s_dirMask; else *s_dirPort &= (uint8_t)~s_dirMask;
     s_dirApplied = d;
@@ -40,17 +40,20 @@ ISR(TIMER3_CAPT_vect) {
     if (p <= s_minPos) return;
     if (s_stopAtTarget && p <= s_target) return;
   }
-  *s_stepPort |= s_stepMask;
-  __builtin_avr_delay_cycles(32);            // 2 us high (A4988 needs >= 1 us)
-  *s_stepPort &= (uint8_t)~s_stepMask;
+  // Pulse = optocoupler on for STEPPER_PULSE_US (TB6600 needs >= 2.5 us).
+  if (STEPPER_COMMON_ANODE) *s_stepPort &= (uint8_t)~s_stepMask;
+  else                      *s_stepPort |= s_stepMask;
   s_position = p + d;
+  __builtin_avr_delay_cycles((uint16_t)STEPPER_PULSE_US * (F_CPU / 1000000UL) - 8);
+  if (STEPPER_COMMON_ANODE) *s_stepPort |= s_stepMask;
+  else                      *s_stepPort &= (uint8_t)~s_stepMask;
 }
 
 void StepperController::begin() {
+  digitalWrite(PIN_ENABLE, STEPPER_ENA_OFF);  // driver disabled (level set before output)
   pinMode(PIN_ENABLE, OUTPUT);
-  digitalWrite(PIN_ENABLE, HIGH);           // driver disabled
+  digitalWrite(PIN_STEP, STEPPER_PUL_IDLE);
   pinMode(PIN_STEP, OUTPUT);
-  digitalWrite(PIN_STEP, LOW);
   pinMode(PIN_DIR, OUTPUT);
   digitalWrite(PIN_DIR, LOW);
   enabled_ = false;
@@ -75,13 +78,13 @@ void StepperController::begin() {
 }
 
 void StepperController::enable() {
-  digitalWrite(PIN_ENABLE, LOW);
+  digitalWrite(PIN_ENABLE, STEPPER_ENA_ON);
   enabled_ = true;
 }
 
 void StepperController::disable() {
   haltNow();
-  digitalWrite(PIN_ENABLE, HIGH);
+  digitalWrite(PIN_ENABLE, STEPPER_ENA_OFF);
   enabled_ = false;
 }
 

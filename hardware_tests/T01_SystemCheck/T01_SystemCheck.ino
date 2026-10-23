@@ -1,6 +1,6 @@
 // =============================================================================
 // T01_SystemCheck - one-shot wiring check of every peripheral. NOTHING MOVES:
-// the A4988 is held disabled and no servo pulses are generated.
+// the TB6600 is held disabled and no servo pulses are generated.
 // Run this first after wiring.
 //
 // Serial Monitor: 115200 baud, line ending "Newline".
@@ -139,7 +139,7 @@ void checkKeypad() {
 
 void checkOutputsSafe() {
   Serial.println(F("\nActuator outputs:"));
-  Serial.println(F("  A4988 ENABLE (D12) held HIGH = driver disabled; STEP/DIR LOW."));
+  Serial.println(F("  TB6600 ENA+ (D12) held HIGH = driver disabled; PUL/DIR LOW."));
   Serial.println(F("  Servo pins D6-D9 held LOW = no pulses (servos idle)."));
   Serial.println(F("  -> the motor shaft should turn freely by hand, servos should not move."));
   result(F("outputs in safe state"), 0, nullptr);

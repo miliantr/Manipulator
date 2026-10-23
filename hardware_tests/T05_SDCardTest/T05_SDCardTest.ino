@@ -57,7 +57,7 @@ void explainError(uint8_t code, uint8_t data) {
 void printChecklist() {
   Serial.println(F("\nCHECKLIST:"));
   Serial.println(F(" 1. On the MEGA the SPI pins are D50 MISO, D51 MOSI, D52 SCK, D53 CS."));
-  Serial.println(F("    NOT D11/D12/D13 like on the Uno (in this robot D11/D12 are the A4988 DIR/ENABLE!)."));
+  Serial.println(F("    NOT D11/D12/D13 like on the Uno (in this robot D11/D12 are the TB6600 DIR/ENA!)."));
   Serial.println(F("    The 6-pin ICSP header next to the ATmega2560 carries the same SPI signals."));
   Serial.println(F(" 2. Module power: module with regulator + level shifter -> VCC to 5V."));
   Serial.println(F("    A bare 3.3V module must not get 5V signals (needs a level shifter)."));

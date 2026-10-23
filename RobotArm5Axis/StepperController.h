@@ -1,5 +1,5 @@
 // =============================================================================
-// StepperController - non-blocking A4988 STEP/DIR/ENABLE driver.
+// StepperController - non-blocking TB6600 PUL/DIR/ENA driver.
 //
 // Step pulses are produced by a Timer3 interrupt (CTC mode 12, TOP = ICR3,
 // clk/64 = 4 us resolution). The main loop only updates the step interval at

@@ -77,7 +77,7 @@ static void scenario() {
   show(lastLine("PASS ", m));
   CHECK(findLine("PASS 10   WARN 1   FAIL 0", m), "10 PASS, 1 WARN (no calibration yet), 0 FAIL");
   CHECK(findLine("got key '5'", m), "keypad key detected");
-  CHECK(!driverEnabled() && !servoAttached(6), "outputs safe (A4988 disabled, no servo pulses)");
+  CHECK(!driverEnabled() && !servoAttached(6), "outputs safe (TB6600 disabled, no servo pulses)");
 
   printf("[b] faults: POT2 wiper open, no magnet, no SD card, no key\n");
   sp[1].potOpen = true; bp.magnet = false; g_fs.present = false;
@@ -398,7 +398,7 @@ static void scenario() {
   send("t 90");
   CHECK(findLine("Driver disabled - send 'e' first.", m) && bp.steps == 0, "move refused while disabled");
   send("e");
-  CHECK(driverEnabled(), "'e' enables the A4988");
+  CHECK(driverEnabled(), "'e' enables the TB6600");
 
   printf("[b] 90 deg with default gear 1 (real belt is 2:1)\n");
   uint64_t s0 = bp.steps;

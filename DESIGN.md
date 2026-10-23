@@ -3,7 +3,7 @@
 Target: **Arduino Mega 2560** · Firmware: `RobotArm5Axis/` (Arduino sketch, 37 files)
 Build check: `arduino-cli compile --fqbn arduino:avr:mega --warnings all` produces no warnings in the sketch.
 Flash 93.4 KB / 253.9 KB (37 %) · static SRAM 3 468 B / 8 192 B (42 %).
-Behaviour verified in a host simulation (159/159 checks, see §14): `test\host\run_sim.cmd`.
+Behaviour verified in a host simulation (160/160 checks, see §14): `test\host\run_sim.cmd`.
 
 ## Required libraries
 
@@ -16,7 +16,7 @@ Behaviour verified in a host simulation (159/159 checks, see §14): `test\host\r
 | EEPROM | AVR core 1.8.8 | core | calibration storage |
 | Keypad | 3.1.1 (Mark Stanley, Alexander Brevig) | Library Manager | 4×4 keypad |
 
-No A4988 or AS5600 library: the stepper runs on direct STEP/DIR/ENABLE (timer interrupt), and the AS5600 is read with plain register reads.
+No stepper or AS5600 library: the stepper runs on direct PUL/DIR/ENA (timer interrupt), and the AS5600 is read with plain register reads.
 
 ---
 
@@ -29,12 +29,12 @@ No A4988 or AS5600 library: the stepper runs on direct STEP/DIR/ENABLE (timer in
 | J2 | Servo 2 (D7) | POT2 (A1) | 〃 |
 | J3 | Servo 3 (D8) | POT3 (A2) | 〃 |
 | J4 | Servo 4 (D9) | POT4 (A3) | 〃 |
-| J5 | NEMA17 + A4988 (D10–12) | AS5600 (I2C) | magnetic angle of the base axis |
+| J5 | NEMA17 + TB6600 (D10–12) | AS5600 (I2C) | magnetic angle of the base axis |
 
 All five sensors are sampled at **500 Hz**. Every sensor has its own calibration, a light EMA filter and a validity state machine: a leaky bad-sample counter declares the sensor invalid after persistent faults, and it becomes valid again only after 50 consecutive good samples. The pots are sensors only, never operator inputs.
 
 ### Teaching
-Key `1` (or `record`) creates `TRAJnnn.CSV`, writes the header and **de-energises all actuators**: servos detached, A4988 disabled. The operator then moves the arm by hand. Every `samplePeriodMs` (default 20 ms, set with `period`, stored in EEPROM) the recorder writes one CSV line with the *actual* filtered angles of all five joints. PWM values are never written. The next sample time is computed as `next += period`, so there is no drift, and each line stores its real timestamp. Key `2` writes the `#END` footer, flushes and closes the file, reads the footer back to verify it, and only then updates `LAST.TXT`.
+Key `1` (or `record`) creates `TRAJnnn.CSV`, writes the header and **de-energises all actuators**: servos detached, TB6600 disabled. The operator then moves the arm by hand. Every `samplePeriodMs` (default 20 ms, set with `period`, stored in EEPROM) the recorder writes one CSV line with the *actual* filtered angles of all five joints. PWM values are never written. The next sample time is computed as `next += period`, so there is no drift, and each line stores its real timestamp. Key `2` writes the `#END` footer, flushes and closes the file, reads the footer back to verify it, and only then updates `LAST.TXT`.
 
 ### Playback
 Key `3` opens the file named in `LAST.TXT`. It goes through five phases:
@@ -101,12 +101,12 @@ Reasons for the changes:
 | **Library name conflict** | ⚠ Keypad's `Key.h` declares a global enumerator `IDLE` (plus macros `OPEN`, `CLOSED`, `NO_KEY`). A plain `enum SystemState { IDLE, … }` would not compile next to it. **Resolution:** `enum class SystemState`, and `Keypad.h` is included only in `KeypadController.cpp`. |
 | Keypad | D22–D29 are plain GPIO. The library pulses rows and reads columns with internal pull-ups. No conflicts. |
 | SD | Hardware SPI via the SD library. After the 250 kHz initialisation, file transfers run at **1 MHz** (`SD_SPI_CLOCK_HZ`) instead of the library's default 4 MHz. Recording needs only ~2.3 KB/s, and the lower clock tolerates jumper wires and marginal level shifting; on the real hardware the card initialised but writes failed at 4 MHz. The microSD *module* must level-shift 3.3 V (most "5 V" modules have a regulator and a level shifter). A card that fails init is bounded by the library timeout; the firmware never retries in a loop. |
-| A4988 | STEP is active on the rising edge; the pulse is 2 µs high (≥ 1 µs required). DIR is changed one timer period *before* the next step (≥ 200 ns setup). ENABLE is **active LOW** and is driven HIGH as the first instruction in `setup()`. ⚠ Pololu-style carriers pull ENABLE **low** on the board, so the driver is energised while the Mega is in reset or bootloader (pins high-Z). Recommended: a 10 kΩ pull-up ENABLE→5 V and a 10 kΩ pull-down on STEP. Connect RESET↔SLEEP on the carrier. |
+| TB6600 | Optocoupler inputs, wired **common cathode**: PUL−, DIR−, ENA− to Mega GND; PUL+ = D10, DIR+ = D11, ENA+ = D12, so a HIGH pin switches the optocoupler on. The step pulse is 5 µs (TB6600 needs ≥ 2.5 µs). DIR is changed one timer period *before* the next step (≥ 250 µs; ≥ 5 µs required). ENA on = driver **off** (motor free), so ENA+ is driven HIGH as the first instruction in `setup()` and LOW to enable. ENA must be connected: if it is left open, the driver is always energised and a stop cannot release the motor. For common-anode wiring (PUL+, DIR+, ENA+ to 5 V, minus inputs to the pins), set `STEPPER_COMMON_ANODE = true` in `Config.h`; that inverts all three levels. Microstepping (SW1–SW3) and current (SW4–SW6) are DIP switches; `cal step auto` measures the resulting steps/deg, so the microstepping setting does not have to be typed in. Maximum pulse rate is far above the firmware's 4 000 steps/s cap. |
 | Port sharing | STEP/DIR/ENABLE (PB4/5/6) share PORTB with the SD CS (PB0). The ISR uses read-modify-write on PORTB. All main-code writes to these pins go through `digitalWrite()`, which disables interrupts internally, so no bit can be lost. |
 | Interrupt load | The Timer5 servo ISR takes a few µs every ~2.5 ms. The step ISR takes ~5 µs per step (≤ 4 000 steps/s is capped). The two can delay each other by ≤ ~5 µs, which is negligible for servo pulses. |
 | Loop stalls | An SD block write or erase can occasionally take 10–100+ ms (the simulation, with 60 ms busy spikes, measured a worst loop of ≈50 ms; typical loop rate ≈9 kHz). Printing long `status` output also blocks for its transmit time (≈87 µs/char once the 64-byte buffer is full). During a stall, step pulses continue from the ISR at the last commanded rate, with hard limits enforced *in the ISR*. Servo pulses continue from Timer5. The servo loops simply update later. Keypad latency is at most the stall length. |
 | Pot range vs. "360°" servos | ⚠ Mechanical: a pot typically has ~270–300° of electrical travel, and a continuous-rotation servo *can* drive it into its end stop. Joint limits must lie inside the pot range; `limit` enforces this. The limit, stall and following-error watchdogs are the software protection. |
-| Power | Servo and motor supply voltages and currents are **not specified**, and no values are assumed. Servos: separate supply rated for the stall current of all four servos, with common GND to the Mega. A4988: VMOT per the motor/driver rating, 100 µF near VMOT, current limit (Vref) set per the NEMA17's rated current. These are hardware parameters to configure. |
+| Power | Servo and motor supply voltages and currents are **not specified**, and no values are assumed. Servos: separate supply rated for the stall current of all four servos, with common GND to the Mega. TB6600: 9–42 V DC per the motor/driver rating, motor current set with SW4–SW6 to at most the NEMA17's rated current. These are hardware parameters to configure. |
 
 Optional but recommended: a 100 kΩ–1 MΩ pull-down on each pot wiper. A broken wiper then reads ~0 and is detected as "at supply rail" instead of floating.
 
@@ -183,7 +183,7 @@ Units: PWM in **µs** (`writeMicroseconds`, 0.5 µs resolution rather than 1° s
 on key 1 in IDLE:
     if SD not ready: try SD re-init once (bounded); if fails → refuse, stay IDLE
     if any of 5 sensors invalid → refuse
-    release all actuators (servos: stopPWM then detach; A4988 ENABLE=HIGH)
+    release all actuators (servos: stopPWM then detach; TB6600 ENA off)
     name ← first free TRAJnnn.CSV after LAST
     open name; write "#ROBOT5,1,<period>\n" and "t_ms,j1,...,j5\n" (checked)
     t_start ← now; next ← now; state ← TEACHING
@@ -382,11 +382,11 @@ All calibration is done in IDLE through the serial console (115200 baud, newline
 | Sensor validation | Pots: rail (≤ 2 / ≥ 1021), outside calibrated range ± 25, impossible jumps. AS5600: I2C errors (with bus timeout), impossible jumps, magnet not detected. Leaky counter → invalid; valid again after 50 samples without rail/range readings. An isolated spike (contact noise, servo supply interference) is rejected (never enters the filter) but does not restart that count, so a slightly noisy pot cannot stay FAULT forever, while a floating wiper (mostly random readings) still trips. `status` prints the reason under a FAULT joint; `pot n` shows raw min/max and the rejected readings (jump/range/rail) since the last `pot n`. |
 | Motion watchdogs | Stall, following error, step/encoder mismatch (see §7). |
 | SD | Missing card → teaching/playback refused (bounded re-init attempt, ≈0.4 s); after any SD I/O failure the card is marked not-ready and re-initialised automatically on the next use, so a re-inserted card works without a manual `sd`; create/write/flush failure → file deleted, ERROR; verify before LAST; corrupt, malformed or overlong lines and missing footer → rejected *before* motion, or ERROR if found during playback. |
-| Critical error | `enterError()`: servos to stopPWM → detach, stepper halted + A4988 disabled, recorder aborted (file removed), player closed, calibration aborted, ERROR latched with fault code and joint. |
-| `#` stop | Checked first in every loop pass in every state. Steps: (1) servos to stopPWM and released, (2) step pulses stop immediately, (3) A4988 disabled, (4) playback stopped, (5) any open file closed (a teaching file is discarded), (6) IDLE, or stays in ERROR if latched. Also available as `estop` / `#` on Serial. |
+| Critical error | `enterError()`: servos to stopPWM → detach, stepper halted + TB6600 disabled, recorder aborted (file removed), player closed, calibration aborted, ERROR latched with fault code and joint. |
+| `#` stop | Checked first in every loop pass in every state. Steps: (1) servos to stopPWM and released, (2) step pulses stop immediately, (3) TB6600 disabled, (4) playback stopped, (5) any open file closed (a teaching file is discarded), (6) IDLE, or stays in ERROR if latched. Also available as `estop` / `#` on Serial. |
 | Loop health | `status` reports loop rate, worst loop time and free RAM. |
 
-⚠ **The keypad `#` is a software stop.** It relies on the firmware running. For a physical robot, add a **hardware emergency stop** that cuts the servo supply and the A4988 VMOT.
+⚠ **The keypad `#` is a software stop.** It relies on the firmware running. For a physical robot, add a **hardware emergency stop** that cuts the servo supply and the TB6600 supply.
 
 ---
 
@@ -413,14 +413,12 @@ The complete, compile-checked firmware is in [`RobotArm5Axis/`](RobotArm5Axis/).
 |---|---|---|---|
 | Servo 1 / 2 / 3 / 4 | signal | D6 / D7 / D8 / D9 | V+ from **separate servo supply** (rating not specified: size for 4× stall current); servo GND ↔ Mega GND |
 | POT1 / 2 / 3 / 4 | wiper | A0 / A1 / A2 / A3 | ends to Mega 5 V and GND (ratiometric to AVCC); optional 100 k–1 M wiper pull-down |
-| A4988 | STEP | D10 | optional 10 k pull-down |
-| A4988 | DIR | D11 | |
-| A4988 | ENABLE | D12 | active LOW; recommended 10 k pull-up to 5 V |
-| A4988 | VDD / GND | 5 V / GND | logic supply |
-| A4988 | RESET ↔ SLEEP | bridged | |
-| A4988 | MS1 / MS2 / MS3 | fixed levels | must match `cal step micro` |
-| A4988 | VMOT / GND | motor supply | voltage and current limit per motor and driver rating (**not specified**); 100 µF at VMOT; common GND |
-| A4988 | 1A 1B 2A 2B | NEMA17 coils | never connect or disconnect the motor while powered |
+| TB6600 | PUL+ / DIR+ / ENA+ | D10 / D11 / D12 | ENA HIGH = driver off; `STEPPER_COMMON_ANODE` for the other wiring |
+| TB6600 | PUL− / DIR− / ENA− | GND | common cathode |
+| TB6600 | SW1–SW3 | microstepping | any of 1…32; measured by `cal step auto` |
+| TB6600 | SW4–SW6 | motor current | at most the NEMA17's rated current |
+| TB6600 | VCC / GND | motor supply | 9–42 V DC (**not specified**); common GND with the Mega |
+| TB6600 | A+ A− B+ B− | NEMA17 coils | never connect or disconnect the motor while powered |
 | AS5600 | SDA / SCL | D20 / D21 | module at 5 V (see §2); DIR pin tied to GND |
 | AS5600 | VCC / GND | 5 V / GND | diametric magnet centred on the base shaft, 0.5–3 mm gap |
 | microSD | CS / MOSI / MISO / SCK | D53 / D51 / D50 / D52 | module with 3.3 V regulator + level shifter; VCC 5 V |
@@ -439,7 +437,7 @@ Leave the monitor running during tests (`mon 100`); it prints `J1:… J5:…` li
 3. **AS5600.** `encoder`: MD=1, ML=MH=0, raw changes when the base turns. Rotate one full turn by hand: the joint angle keeps growing past 360° (unwrap works). Remove the magnet: INVALID / NO MAGNET. Run `cal enc zero`, and `cal enc dir` if needed.
 4. **Servo identification.** Servo supply on. `cal servo 1` with the joint mid-range. Expect a stopPWM that is usually *not* exactly 1500 µs, and for a joint that carries weight, quite different `effortUp`/`effortDown`. Verify with `servo 1 <stopPWM>`: no creep over 10 s. Repeat for servos 2–4, then `cal step auto`, then `cal save`.
 5. **Closed-loop positioning per servo.** After setting limits: `goto 1 <mid>`, then targets ±30°. The joint approaches, slows down and stops inside the deadband without oscillating (`mon` shows J1 → T1). Push the joint lightly: it returns. Hold it firmly: STALL or FOLLOWING fault within ~1.5 s → ERROR. Clear with `*`. Tune `kp`/`db`/`effort` if needed.
-6. **Stepper movement.** Motor supply on. `cal step auto` (if not done yet), then `stepper 400` → the report shows commanded vs AS5600 degrees; they must match in sign and magnitude. Then `goto 5 30`, `goto 5 -30`: smooth ramps and a stop within the deadband. Hold the base: STEP_MISMATCH or FOLLOWING → ERROR, A4988 disabled (shaft free).
+6. **Stepper movement.** Motor supply on. `cal step auto` (if not done yet), then `stepper 400` → the report shows commanded vs AS5600 degrees; they must match in sign and magnitude. Then `goto 5 30`, `goto 5 -30`: smooth ramps and a stop within the deadband. Hold the base: STEP_MISMATCH or FOLLOWING → ERROR, TB6600 disabled (shaft free).
 7. **SD card.** `sd`, then `ls`. Remove the card and run `record`: refused with "SD card not available" and the system stays IDLE, with no hang.
 8. **Teaching.** Press `1`: the servos go limp, the base turns freely, and `Teaching started: /TRAJnnn.CSV` is printed. Move all joints for ~10 s. `status` shows the growing sample count.
 9. **Trajectory saving.** Press `2`: `Teaching stopped. Trajectory saved: /TRAJnnn.CSV`. `ls` shows the file. Check it on a PC: the header, ~50 lines/s and the `#END,<n>,<ms>` footer. Power-cycle: `Last trajectory` shows the same file.
@@ -450,7 +448,7 @@ Leave the monitor running during tests (`mon 100`); it prints `J1:… J5:…` li
 ---
 
 ### Configurable hardware parameters (not invented; must be set)
-Servo supply voltage and current · A4988 VMOT and current limit · NEMA17 steps/rev (`cal step spr`) · microstepping jumpers (`cal step micro`) · base gear ratio (`cal step gear`) · pot electrical travel and joint mapping (`cal pot`) · servo neutral and speed range (`cal servo`) · joint limits (`limit`) · AS5600 zero and direction (`cal enc`) · where the AS5600 is mounted (assumed: on the base joint output; if it sits on a geared motor shaft, the ±180° start-up assumption no longer holds).
+Servo supply voltage and current · TB6600 supply voltage and current (SW4–SW6) · NEMA17 steps/rev (`cal step spr`) · microstepping DIP switches (measured by `cal step auto`) · base gear ratio (`cal step gear`) · pot electrical travel and joint mapping (`cal pot`) · servo neutral and speed range (`cal servo`) · joint limits (`limit`) · AS5600 zero and direction (`cal enc`) · where the AS5600 is mounted (assumed: on the base joint output; if it sits on a geared motor shaft, the ±180° start-up assumption no longer holds).
 
 ---
 
@@ -473,7 +471,7 @@ The plant model covers:
 
 Simulated time advances with every stub call (analogRead 112 µs, I2C ≈ 0.5 ms, SD blocks …). Timer interrupts and the physics run during that time, so loop timing effects are real.
 
-Results (159/159 checks, firmware version 2):
+Results (160/160 checks, firmware version 2):
 
 | Area | Result |
 |---|---|
@@ -491,7 +489,7 @@ Results (159/159 checks, firmware version 2):
 | Teaching | 501 samples in 10 s, 0 overruns, recorded vs true angle ≤ 0.65° |
 | Playback vs the operator's motion | servos ≤ 1.9° max / ≤ 1.2° RMS; base ≈ 1.1° after the 1 s start transient |
 | Calibration from firmware 1.x | v2 record converted and saved; pots, limits, zero and calibrated servos kept; stepper flag cleared |
-| `#` stop | A4988 disabled and servos at stopPWM 2.1 ms after the key; no drift afterwards |
+| `#` stop | TB6600 disabled and servos at stopPWM 2.1 ms after the key; no drift afterwards |
 | Pot wiper open during playback | ERROR (joint 2) after 50 ms, all actuators off |
 | AS5600 lost / corrupt line / missing footer | ERROR; a corrupt file is rejected before any actuator is energised |
 | Card pulled / card full while teaching | ERROR(SD write), LAST.TXT unchanged; re-inserted card works again automatically |

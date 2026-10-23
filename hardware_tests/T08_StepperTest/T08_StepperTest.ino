@@ -1,14 +1,17 @@
 // =============================================================================
-// T08_StepperTest - NEMA17 + A4988 (STEP=D10, DIR=D11, ENABLE=D12 active LOW)
+// T08_StepperTest - NEMA17 + TB6600 (PUL+ = D10, DIR+ = D11, ENA+ = D12)
 // with the AS5600 (if present) as an independent measurement of every move.
 //
 // Purpose: check driver wiring and current setting, direction, smooth
 // acceleration, and confirm steps/rev x microstepping x gear ratio: after each
 // move the commanded angle is compared with the AS5600 measurement.
 //
-// BEFORE powering VMOT: set the A4988 current limit (Vref) for YOUR motor,
-// 100 uF on VMOT, RESET-SLEEP bridged, MS1..MS3 set to the microstepping you
-// enter with "u". Never plug/unplug the motor with VMOT on.
+// Wiring ("common cathode"): PUL-, DIR-, ENA- to Mega GND; PUL+ D10, DIR+ D11,
+// ENA+ D12. ENA HIGH = driver off (motor free). For "common anode" wiring
+// (PUL+, DIR+, ENA+ to 5 V, minus inputs to the pins) set COMMON_ANODE = true.
+// BEFORE powering the driver (9..42 V DC): set the motor current with SW4..SW6
+// (at most the motor's rated current), and the microstepping with SW1..SW3 to
+// the value you enter with "u". Never plug/unplug the motor with power on.
 //
 // Serial Monitor: 115200 baud, line ending "Newline".
 // Commands:
@@ -16,7 +19,7 @@
 //   t DEG        move DEG joint degrees       s        stop (decelerate)
 //   x            emergency: halt + disable    v SPS    max speed (steps/s)
 //   a SPS2       acceleration (steps/s^2)     r        reverse DIR polarity
-//   n SPR        full steps per rev (200)     u MICRO  microstepping (1,2,4,8,16)
+//   n SPR        full steps per rev (200)     u MICRO  microstepping (1..32)  
 //   g RATIO      gear ratio motor:joint       z        zero step counter + encoder
 //   ?            status                       h        help
 // An empty line (just Enter) also halts the motor.
@@ -24,6 +27,11 @@
 #include <Wire.h>
 
 const uint8_t PIN_STEP = 10, PIN_DIR = 11, PIN_ENABLE = 12;
+const bool COMMON_ANODE = false;               // see wiring above
+const uint8_t ENA_OFF  = COMMON_ANODE ? LOW : HIGH;
+const uint8_t ENA_ON   = COMMON_ANODE ? HIGH : LOW;
+const uint8_t PUL_IDLE = COMMON_ANODE ? HIGH : LOW;
+const uint8_t PUL_ON   = COMMON_ANODE ? LOW : HIGH;
 const uint8_t AS5600_ADDR = 0x36;
 const float MIN_SPS = 40;
 
@@ -67,7 +75,7 @@ float encDeg() { return encAccum * 360.0f / 4096.0f; }
 
 // ---- motion ------------------------------------------------------------------
 void setEnable(bool on) {
-  digitalWrite(PIN_ENABLE, on ? LOW : HIGH);
+  digitalWrite(PIN_ENABLE, on ? ENA_ON : ENA_OFF);
   enabled = on;
   Serial.println(on ? F("Driver ENABLED (holding torque).") : F("Driver disabled (shaft free)."));
 }
@@ -81,7 +89,7 @@ void startMove(long steps) {
   target = pos + steps;
   dir = steps > 0 ? 1 : -1;
   digitalWrite(PIN_DIR, ((dir > 0) != invertDir) ? HIGH : LOW);
-  delayMicroseconds(5);                         // DIR setup time
+  delayMicroseconds(10);                        // DIR setup time (TB6600 >= 5 us)
   moveStart = pos;
   encAtMoveStart = encDeg();
   v = MIN_SPS;
@@ -107,7 +115,7 @@ void finishMove() {
       Serial.print(F(" (configured ")); Serial.print(spr * (float)micro * gear, 0); Serial.println(F(")"));
       if (meas * cmdDeg < 0) Serial.println(F("  -> direction opposite to the encoder: use 'cal step dir 1' or 'cal enc dir 1' in the firmware"));
     } else if (fabs(cmdDeg) > 5) {
-      Serial.println(F("  -> encoder did not see the motion: motor not turning (current too low? VMOT off?) or magnet not on this shaft"));
+      Serial.println(F("  -> encoder did not see the motion: motor not turning (TB6600 current too low? driver power off? ENA wiring?) or magnet not on this shaft"));
     }
   } else {
     Serial.println(F(" (no AS5600 - mark the shaft to check the angle by eye)"));
@@ -133,9 +141,9 @@ void stepperUpdate() {
   }
   if (now - lastStepUs >= (uint32_t)(1e6f / v)) {
     lastStepUs = now;
-    digitalWrite(PIN_STEP, HIGH);
-    delayMicroseconds(2);
-    digitalWrite(PIN_STEP, LOW);
+    digitalWrite(PIN_STEP, PUL_ON);
+    delayMicroseconds(5);                       // TB6600: pulse >= 2.5 us
+    digitalWrite(PIN_STEP, PUL_IDLE);
     pos += dir;
   }
 }
@@ -183,7 +191,7 @@ void handle() {
     case 'a': { const float x = atof(arg); if (x >= 10 && x <= 20000) accel = x; status(); break; }
     case 'r': invertDir = !invertDir; status(); break;
     case 'n': { const int x = atoi(arg); if (x > 0 && x <= 10000) spr = x; status(); break; }
-    case 'u': { const int x = atoi(arg); if (x == 1 || x == 2 || x == 4 || x == 8 || x == 16) micro = x; else Serial.println(F("1,2,4,8,16")); status(); break; }
+    case 'u': { const int x = atoi(arg); if (x == 1 || x == 2 || x == 4 || x == 8 || x == 16 || x == 32) micro = x; else Serial.println(F("1,2,4,8,16,32")); status(); break; }
     case 'g': { const float x = atof(arg); if (x > 0.01f && x < 1000) gear = x; status(); break; }
     case 'z': pos = target = 0; encAccum = 0; status(); break;
     case '?': status(); break;
@@ -193,8 +201,8 @@ void handle() {
 }
 
 void setup() {
-  pinMode(PIN_ENABLE, OUTPUT); digitalWrite(PIN_ENABLE, HIGH);   // disabled
-  pinMode(PIN_STEP, OUTPUT);   digitalWrite(PIN_STEP, LOW);
+  digitalWrite(PIN_ENABLE, ENA_OFF); pinMode(PIN_ENABLE, OUTPUT);   // disabled
+  digitalWrite(PIN_STEP, PUL_IDLE);  pinMode(PIN_STEP, OUTPUT);
   pinMode(PIN_DIR, OUTPUT);    digitalWrite(PIN_DIR, LOW);
   for (uint8_t p = 6; p <= 9; ++p) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }  // servos idle
   Serial.begin(115200);
