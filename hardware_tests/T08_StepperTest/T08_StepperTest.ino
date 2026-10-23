@@ -1,13 +1,13 @@
 // =============================================================================
-// T08_StepperTest - NEMA17 + TB6600 (PUL+ = D10, DIR+ = D11, ENA+ = D12)
+// T08_StepperTest - NEMA17 + TB6600 (PUL+ = D5, DIR+ = D6, ENA+ = D7)
 // with the AS5600 (if present) as an independent measurement of every move.
 //
 // Purpose: check driver wiring and current setting, direction, smooth
 // acceleration, and confirm steps/rev x microstepping x gear ratio: after each
 // move the commanded angle is compared with the AS5600 measurement.
 //
-// Wiring ("common cathode"): PUL-, DIR-, ENA- to Mega GND; PUL+ D10, DIR+ D11,
-// ENA+ D12. ENA HIGH = driver off (motor free). For "common anode" wiring
+// Wiring ("common cathode"): PUL-, DIR-, ENA- to Mega GND; PUL+ D5, DIR+ D6,
+// ENA+ D7. ENA HIGH = driver off (motor free). For "common anode" wiring
 // (PUL+, DIR+, ENA+ to 5 V, minus inputs to the pins) set COMMON_ANODE = true.
 // BEFORE powering the driver (9..42 V DC): set the motor current with SW4..SW6
 // (at most the motor's rated current), and the microstepping with SW1..SW3 to
@@ -26,7 +26,8 @@
 // =============================================================================
 #include <Wire.h>
 
-const uint8_t PIN_STEP = 10, PIN_DIR = 11, PIN_ENABLE = 12;
+const uint8_t PIN_STEP = 5, PIN_DIR = 6, PIN_ENABLE = 7;
+const uint8_t SERVO_PIN[4] = {10, 11, 8, 9};   // servos 1..4
 const bool COMMON_ANODE = false;               // see wiring above
 const uint8_t ENA_OFF  = COMMON_ANODE ? LOW : HIGH;
 const uint8_t ENA_ON   = COMMON_ANODE ? HIGH : LOW;
@@ -204,7 +205,7 @@ void setup() {
   digitalWrite(PIN_ENABLE, ENA_OFF); pinMode(PIN_ENABLE, OUTPUT);   // disabled
   digitalWrite(PIN_STEP, PUL_IDLE);  pinMode(PIN_STEP, OUTPUT);
   pinMode(PIN_DIR, OUTPUT);    digitalWrite(PIN_DIR, LOW);
-  for (uint8_t p = 6; p <= 9; ++p) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }  // servos idle
+  for (uint8_t i = 0; i < 4; ++i) { pinMode(SERVO_PIN[i], OUTPUT); digitalWrite(SERVO_PIN[i], LOW); }  // servos idle
   Serial.begin(115200);
   Wire.begin();
   Wire.setClock(400000);

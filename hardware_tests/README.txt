@@ -46,7 +46,7 @@ servo pulses). T07-T08 move actuators - have the power switch within reach.
                   commanded angle is compared with the AS5600 and the
                   effective steps per joint revolution is printed.
                   SET THE TB6600 CURRENT (SW4..SW6) FOR YOUR MOTOR FIRST.
-                  Wiring: PUL-, DIR-, ENA- to GND; PUL+ D10, DIR+ D11, ENA+ D12.
+                  Wiring: PUL-, DIR-, ENA- to GND; PUL+ D5, DIR+ D6, ENA+ D7.
                   "x" or empty line = halt + disable.
 
 Values to write down for the main firmware calibration:

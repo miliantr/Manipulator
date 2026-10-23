@@ -2,8 +2,8 @@
 
 Firmware for an educational 5-axis robot arm on an **Arduino Mega 2560**. The operator moves the arm by hand and the trajectory is recorded from the joint sensors. Playback then repeats the motion in a closed loop on all five axes.
 
-- **J1–J4:** continuous-rotation servos (D6–D9), with potentiometers A0–A3 as position feedback.
-- **J5 (base):** NEMA17 with a TB6600 driver (PUL+ D10, DIR+ D11, ENA+ D12; PUL-/DIR-/ENA- to GND), with an AS5600 magnetic encoder (I2C D20/D21) as position feedback.
+- **J1–J4:** continuous-rotation servos on D10, D11, D8, D9 (servos 1–4), with potentiometers A0–A3 as position feedback.
+- **J5 (base):** NEMA17 with a TB6600 driver (PUL+ D5, DIR+ D6, ENA+ D7; PUL-/DIR-/ENA- to GND), with an AS5600 magnetic encoder (I2C D20/D21) as position feedback.
 - **Storage:** microSD card (CS D53) or the Mega's internal EEPROM, selected with keypad **B**.
 - **Keypad 4×4** (rows D22–D25, columns D26–D29):
 

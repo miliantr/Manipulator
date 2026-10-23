@@ -24,9 +24,9 @@
 // =============================================================================
 #include <Servo.h>
 
-const uint8_t SERVO_PIN[4] = {6, 7, 8, 9};
+const uint8_t SERVO_PIN[4] = {10, 11, 8, 9};   // servos 1..4
 const uint8_t POT_PIN[4]   = {A0, A1, A2, A3};
-const uint8_t PIN_ENABLE   = 12;
+const uint8_t PIN_ENABLE   = 7;    // TB6600 ENA+
 const uint16_t PULSE_MIN = 544, PULSE_MAX = 2400;   // Servo::write(0..180) range
 
 // 0..180 -> same pulse as myservo.write(v) (library formula), otherwise microseconds.

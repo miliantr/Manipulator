@@ -14,7 +14,7 @@
 #include <EEPROM.h>
 
 const uint32_t CAL_MAGIC = 0x35424F52UL;   // "ROB5" (main firmware)
-const uint8_t PIN_ENABLE = 12;
+const uint8_t PIN_ENABLE = 7;     // TB6600 ENA+
 
 void showRecord() {
   uint32_t magic;

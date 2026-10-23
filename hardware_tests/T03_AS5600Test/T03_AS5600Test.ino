@@ -13,7 +13,7 @@
 #include <Wire.h>
 
 const uint8_t ADDR = 0x36;
-const uint8_t PIN_ENABLE = 12;
+const uint8_t PIN_ENABLE = 7;     // TB6600 ENA+
 
 uint32_t i2cErrors = 0;
 bool fast = false, inverted = false, haveLast = false;

@@ -21,7 +21,7 @@ Keypad keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
 
 bool seen[ROWS][COLS];
 uint8_t seenCount = 0;
-const uint8_t PIN_ENABLE = 12;
+const uint8_t PIN_ENABLE = 7;     // TB6600 ENA+
 
 const __FlashStringHelper* meaning(char k) {
   switch (k) {

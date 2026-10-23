@@ -14,12 +14,12 @@
 #include <Keypad.h>
 
 // ---- pins (same as the main firmware) ----------------------------------------
-const uint8_t SERVO_PIN[4] = {6, 7, 8, 9};
+const uint8_t SERVO_PIN[4] = {10, 11, 8, 9};   // servos 1..4
 const uint8_t POT_PIN[4]   = {A0, A1, A2, A3};
 // true = this pot legitimately reaches 0/1023 at one end of its joint range
 // (joint uses the pot up to the end of its track). Then 0/1023 is only a WARN.
 const bool POT_END_AT_RAIL[4] = {false, false, false, true};
-const uint8_t PIN_STEP = 10, PIN_DIR = 11, PIN_ENABLE = 12;
+const uint8_t PIN_STEP = 5, PIN_DIR = 6, PIN_ENABLE = 7;   // TB6600 PUL+, DIR+, ENA+
 const uint8_t PIN_SD_CS = 53;
 const uint8_t AS5600_ADDR = 0x36;
 
@@ -139,8 +139,8 @@ void checkKeypad() {
 
 void checkOutputsSafe() {
   Serial.println(F("\nActuator outputs:"));
-  Serial.println(F("  TB6600 ENA+ (D12) held HIGH = driver disabled; PUL/DIR LOW."));
-  Serial.println(F("  Servo pins D6-D9 held LOW = no pulses (servos idle)."));
+  Serial.println(F("  TB6600 ENA+ (D7) held HIGH = driver disabled; PUL (D5) / DIR (D6) LOW."));
+  Serial.println(F("  Servo pins D10, D11, D8, D9 held LOW = no pulses (servos idle)."));
   Serial.println(F("  -> the motor shaft should turn freely by hand, servos should not move."));
   result(F("outputs in safe state"), 0, nullptr);
 }

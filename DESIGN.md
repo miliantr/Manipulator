@@ -25,11 +25,11 @@ No stepper or AS5600 library: the stepper runs on direct PUL/DIR/ENA (timer inte
 ### Five feedback channels
 | Joint | Actuator | Feedback | Measured quantity |
 |---|---|---|---|
-| J1 | Servo 1 (D6) | POT1 (A0) | pot on the same shaft → joint angle |
-| J2 | Servo 2 (D7) | POT2 (A1) | 〃 |
+| J1 | Servo 1 (D10) | POT1 (A0) | pot on the same shaft → joint angle |
+| J2 | Servo 2 (D11) | POT2 (A1) | 〃 |
 | J3 | Servo 3 (D8) | POT3 (A2) | 〃 |
 | J4 | Servo 4 (D9) | POT4 (A3) | 〃 |
-| J5 | NEMA17 + TB6600 (D10–12) | AS5600 (I2C) | magnetic angle of the base axis |
+| J5 | NEMA17 + TB6600 (D5–7) | AS5600 (I2C) | magnetic angle of the base axis |
 
 All five sensors are sampled at **500 Hz**. Every sensor has its own calibration, a light EMA filter and a validity state machine: a leaky bad-sample counter declares the sensor invalid after persistent faults, and it becomes valid again only after 50 consecutive good samples. The pots are sensors only, never operator inputs.
 
@@ -92,17 +92,17 @@ Reasons for the changes:
 
 | Check | Finding |
 |---|---|
-| Duplicate pins | None. D6–9, D10–12, D20–21, D22–29, D50–53, A0–A3 are all distinct. |
-| SPI | The Mega's hardware SPI is **D50–D53**, not D11–D13 as on the Uno. D10/D11/D12 can therefore be used for STEP/DIR/ENABLE without conflict. D53 is the SS pin; it is the SD CS and is kept as an OUTPUT, so SPI stays in master mode. |
+| Duplicate pins | None. D5–7 (TB6600), D8–11 (servos), D20–21, D22–29, D50–53, A0–A3 are all distinct; D12 is free. The TB6600 occupies D5–D7, so servos 1 and 2 were moved from D6/D7 to D10/D11. |
+| SPI | The Mega's hardware SPI is **D50–D53**, not D11–D13 as on the Uno. D10/D11 can therefore carry servo signals without conflict. D53 is the SS pin; it is the SD CS and is kept as an OUTPUT, so SPI stays in master mode. |
 | I2C | D20 = SDA, D21 = SCL (hardware TWI). ⚠ Mega 2560 boards normally carry **pull-ups to 5 V** on D20/D21 (check your board or clone). If the AS5600 module is powered from 3.3 V, the bus is pulled above its supply. **Power the AS5600 module from 5 V** (the chip supports 5 V operation; many modules have a 3V3/5V jumper) or use a level shifter. |
 | AS5600 DIR pin | ⚠ It must be tied to GND or VCC. If it floats, the counting direction is random. Direction is set in firmware (`cal enc dir`). |
-| Servo library timers | On the Mega, 1–12 servos use **Timer5** only. PWM (`analogWrite`) on D44/45/46 becomes unavailable; those pins are unused. The servo pins D6–D9 are driven by software in the ISR, so any digital pin works. |
-| **Timer / vector conflict** | ⚠ Real software conflict: Servo.cpp on the Mega defines `TIMER1_COMPA_vect`, `TIMER3_COMPA_vect`, `TIMER4_COMPA_vect` and `TIMER5_COMPA_vect`, so a step generator cannot use any compare-A vector. **Resolution:** Timer3 runs in CTC mode 12 (TOP = ICR3) and uses **`TIMER3_CAPT_vect`**, which Servo does not define. Side effect: no `analogWrite` on D2/D3/D5 (unused). Pin change: none. |
+| Servo library timers | On the Mega, 1–12 servos use **Timer5** only. PWM (`analogWrite`) on D44/45/46 becomes unavailable; those pins are unused. The servo pins D10, D11, D8, D9 are driven by software in the ISR, so any digital pin works. |
+| **Timer / vector conflict** | ⚠ Real software conflict: Servo.cpp on the Mega defines `TIMER1_COMPA_vect`, `TIMER3_COMPA_vect`, `TIMER4_COMPA_vect` and `TIMER5_COMPA_vect`, so a step generator cannot use any compare-A vector. **Resolution:** Timer3 runs in CTC mode 12 (TOP = ICR3) and uses **`TIMER3_CAPT_vect`**, which Servo does not define. Side effect: no `analogWrite` on D2/D3/D5. D5 is Timer3's OC3A pin, but the COM3A bits stay 0, so it works as a plain output for PUL. |
 | **Library name conflict** | ⚠ Keypad's `Key.h` declares a global enumerator `IDLE` (plus macros `OPEN`, `CLOSED`, `NO_KEY`). A plain `enum SystemState { IDLE, … }` would not compile next to it. **Resolution:** `enum class SystemState`, and `Keypad.h` is included only in `KeypadController.cpp`. |
 | Keypad | D22–D29 are plain GPIO. The library pulses rows and reads columns with internal pull-ups. No conflicts. |
 | SD | Hardware SPI via the SD library. After the 250 kHz initialisation, file transfers run at **1 MHz** (`SD_SPI_CLOCK_HZ`) instead of the library's default 4 MHz. Recording needs only ~2.3 KB/s, and the lower clock tolerates jumper wires and marginal level shifting; on the real hardware the card initialised but writes failed at 4 MHz. The microSD *module* must level-shift 3.3 V (most "5 V" modules have a regulator and a level shifter). A card that fails init is bounded by the library timeout; the firmware never retries in a loop. |
-| TB6600 | Optocoupler inputs, wired **common cathode**: PUL−, DIR−, ENA− to Mega GND; PUL+ = D10, DIR+ = D11, ENA+ = D12, so a HIGH pin switches the optocoupler on. The step pulse is 5 µs (TB6600 needs ≥ 2.5 µs). DIR is changed one timer period *before* the next step (≥ 250 µs; ≥ 5 µs required). ENA on = driver **off** (motor free), so ENA+ is driven HIGH as the first instruction in `setup()` and LOW to enable. ENA must be connected: if it is left open, the driver is always energised and a stop cannot release the motor. For common-anode wiring (PUL+, DIR+, ENA+ to 5 V, minus inputs to the pins), set `STEPPER_COMMON_ANODE = true` in `Config.h`; that inverts all three levels. Microstepping (SW1–SW3) and current (SW4–SW6) are DIP switches; `cal step auto` measures the resulting steps/deg, so the microstepping setting does not have to be typed in. Maximum pulse rate is far above the firmware's 4 000 steps/s cap. |
-| Port sharing | STEP/DIR/ENABLE (PB4/5/6) share PORTB with the SD CS (PB0). The ISR uses read-modify-write on PORTB. All main-code writes to these pins go through `digitalWrite()`, which disables interrupts internally, so no bit can be lost. |
+| TB6600 | Optocoupler inputs, wired **common cathode**: PUL−, DIR−, ENA− to Mega GND; PUL+ = D5, DIR+ = D6, ENA+ = D7, so a HIGH pin switches the optocoupler on. The step pulse is 5 µs (TB6600 needs ≥ 2.5 µs). DIR is changed one timer period *before* the next step (≥ 250 µs; ≥ 5 µs required). ENA on = driver **off** (motor free), so ENA+ is driven HIGH as the first instruction in `setup()` and LOW to enable. ENA must be connected: if it is left open, the driver is always energised and a stop cannot release the motor. For common-anode wiring (PUL+, DIR+, ENA+ to 5 V, minus inputs to the pins), set `STEPPER_COMMON_ANODE = true` in `Config.h`; that inverts all three levels. Microstepping (SW1–SW3) and current (SW4–SW6) are DIP switches; `cal step auto` measures the resulting steps/deg, so the microstepping setting does not have to be typed in. Maximum pulse rate is far above the firmware's 4 000 steps/s cap. |
+| Port sharing | PUL (D5 = PE3) shares PORTE with Serial0, DIR/ENA (D6/D7 = PH3/PH4) share PORTH with servos 3/4 (D8/D9) and Serial2. The step ISR uses read-modify-write on these ports. All main-code writes go through `digitalWrite()`, which disables interrupts internally, and the Servo ISR cannot interrupt the step ISR, so no bit can be lost. |
 | Interrupt load | The Timer5 servo ISR takes a few µs every ~2.5 ms. The step ISR takes ~5 µs per step (≤ 4 000 steps/s is capped). The two can delay each other by ≤ ~5 µs, which is negligible for servo pulses. |
 | Loop stalls | An SD block write or erase can occasionally take 10–100+ ms (the simulation, with 60 ms busy spikes, measured a worst loop of ≈50 ms; typical loop rate ≈9 kHz). Printing long `status` output also blocks for its transmit time (≈87 µs/char once the 64-byte buffer is full). During a stall, step pulses continue from the ISR at the last commanded rate, with hard limits enforced *in the ISR*. Servo pulses continue from Timer5. The servo loops simply update later. Keypad latency is at most the stall length. |
 | Pot range vs. "360°" servos | ⚠ Mechanical: a pot typically has ~270–300° of electrical travel, and a continuous-rotation servo *can* drive it into its end stop. Joint limits must lie inside the pot range; `limit` enforces this. The limit, stall and following-error watchdogs are the software protection. |
@@ -411,9 +411,9 @@ The complete, compile-checked firmware is in [`RobotArm5Axis/`](RobotArm5Axis/).
 
 | Device | Signal | Mega pin | Notes |
 |---|---|---|---|
-| Servo 1 / 2 / 3 / 4 | signal | D6 / D7 / D8 / D9 | V+ from **separate servo supply** (rating not specified: size for 4× stall current); servo GND ↔ Mega GND |
+| Servo 1 / 2 / 3 / 4 | signal | D10 / D11 / D8 / D9 | V+ from **separate servo supply** (rating not specified: size for 4× stall current); servo GND ↔ Mega GND |
 | POT1 / 2 / 3 / 4 | wiper | A0 / A1 / A2 / A3 | ends to Mega 5 V and GND (ratiometric to AVCC); optional 100 k–1 M wiper pull-down |
-| TB6600 | PUL+ / DIR+ / ENA+ | D10 / D11 / D12 | ENA HIGH = driver off; `STEPPER_COMMON_ANODE` for the other wiring |
+| TB6600 | PUL+ / DIR+ / ENA+ | D5 / D6 / D7 | ENA HIGH = driver off; `STEPPER_COMMON_ANODE` for the other wiring |
 | TB6600 | PUL− / DIR− / ENA− | GND | common cathode |
 | TB6600 | SW1–SW3 | microstepping | any of 1…32; measured by `cal step auto` |
 | TB6600 | SW4–SW6 | motor current | at most the NEMA17's rated current |

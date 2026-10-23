@@ -29,6 +29,10 @@ struct BasePlant {
 };
 
 extern ServoPlant sp[4];
+// Stepper driver pins as wired on the robot (TB6600 PUL+, DIR+, ENA+).
+static const uint8_t SIM_PIN_STEP = 5, SIM_PIN_DIR = 6, SIM_PIN_ENA = 7;
+int sim_pin_level(uint8_t pin);
+bool sim_driver_enabled();
 extern int g_potSpike[4];   // noise spikes (contact/interference) per 1000 readings
 extern long g_spikeCount[4];
 extern int g_potNoise[4];   // +- raw counts of noise per pot (default 1)

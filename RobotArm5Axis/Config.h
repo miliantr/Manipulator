@@ -15,17 +15,17 @@
 #define FW_VERSION "1.0.0"
 
 // -----------------------------------------------------------------------------
-// Pin map - Arduino Mega 2560 (as specified; no conflicts found, see docs)
+// Pin map - Arduino Mega 2560 (TB6600 on D5..D7, servos 1/2 on D10/D11)
 // -----------------------------------------------------------------------------
-static const uint8_t PIN_SERVO[4]       = {6, 7, 8, 9};      // continuous-rotation servos
+static const uint8_t PIN_SERVO[4]       = {10, 11, 8, 9};    // continuous-rotation servos 1..4
 static const uint8_t PIN_POT[4]         = {A0, A1, A2, A3};  // joint position pots
-static const uint8_t PIN_STEP           = 10;                // TB6600 PUL+  (PB4)
-static const uint8_t PIN_DIR            = 11;                // TB6600 DIR+  (PB5)
-static const uint8_t PIN_ENABLE         = 12;                // TB6600 ENA+  (PB6)
+static const uint8_t PIN_STEP           = 5;                 // TB6600 PUL+  (PE3; Timer3 OC3A unused)
+static const uint8_t PIN_DIR            = 6;                 // TB6600 DIR+  (PH3)
+static const uint8_t PIN_ENABLE         = 7;                 // TB6600 ENA+  (PH4)
 
 // TB6600 inputs are optocouplers (PUL+/PUL-, DIR+/DIR-, ENA+/ENA-).
 // Recommended "common cathode" wiring: PUL-, DIR-, ENA- to Mega GND and
-// PUL+ = D10, DIR+ = D11, ENA+ = D12. A HIGH pin then switches the optocoupler
+// PUL+ = D5, DIR+ = D6, ENA+ = D7. A HIGH pin then switches the optocoupler
 // on; ENA on = driver OFF (motor free), so ENA HIGH = disabled.
 // "Common anode" wiring (PUL+, DIR+, ENA+ to 5 V; PUL-, DIR-, ENA- to the
 // pins) inverts every level: set this to true for it.

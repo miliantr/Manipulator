@@ -14,7 +14,6 @@ void loop();
 
 extern std::vector<std::pair<uint64_t, std::string>> g_serialLines;
 extern bool g_echo;
-extern volatile uint8_t g_portB;
 
 static int g_pass = 0, g_fail = 0;
 #define CHECK(cond, ...)                                             \
@@ -63,7 +62,7 @@ static bool runUntil(const char* s, size_t from, double timeoutMs) {
 }
 static void show(const std::string* l) { if (l) printf("      | %s\n", l->c_str()); }
 static bool servoAttached(int pin) { return g_servoAttached[pin]; }
-static bool driverEnabled() { return (g_portB & 0x40) == 0; }
+static bool driverEnabled() { return sim_driver_enabled(); }
 
 // =============================================================================
 #if defined(SKETCH_T01)
@@ -77,7 +76,7 @@ static void scenario() {
   show(lastLine("PASS ", m));
   CHECK(findLine("PASS 10   WARN 1   FAIL 0", m), "10 PASS, 1 WARN (no calibration yet), 0 FAIL");
   CHECK(findLine("got key '5'", m), "keypad key detected");
-  CHECK(!driverEnabled() && !servoAttached(6), "outputs safe (TB6600 disabled, no servo pulses)");
+  CHECK(!driverEnabled() && !servoAttached(10), "outputs safe (TB6600 disabled, no servo pulses)");
 
   printf("[b] faults: POT2 wiper open, no magnet, no SD card, no key\n");
   sp[1].potOpen = true; bp.magnet = false; g_fs.present = false;
@@ -339,13 +338,13 @@ static void scenario() {
   runLoop(300);
   send("s 1");
   send("p 1500", 20);
-  CHECK(servoAttached(6) && g_servoPulse[6] == 1500, "servo 1 attached directly at 1500 us (preloaded)");
+  CHECK(servoAttached(10) && g_servoPulse[10] == 1500, "servo 1 attached directly at 1500 us (preloaded)");
   runLoop(1500);
   show(lastLine("S1 RUN"));
   CHECK(lastLine("S1 RUN")->find("MOVING (pot increasing)") != std::string::npos, "1500 us moves servo 1 (true neutral 1472)");
 
   send("p 100", 20);
-  CHECK(g_servoPulse[6] == 1575, "'p 100' = myservo.write(100) = 1575 us");
+  CHECK(g_servoPulse[10] == 1575, "'p 100' = myservo.write(100) = 1575 us");
   send("x");
   printf("[b] scan the neutral band 1455..1490 us\n");
   int first = -1, last = -1;
@@ -363,23 +362,23 @@ static void scenario() {
   send("g 400 600");
   size_t m = mark();
   send("p 1600", 2000);
-  CHECK(findLine("pot left the guard band", m) && !servoAttached(6), "guard band stops the servo");
+  CHECK(findLine("pot left the guard band", m) && !servoAttached(10), "guard band stops the servo");
   m = mark();
   send("p 1500");
-  CHECK(findLine("Refused: pot outside guard band", m) && !servoAttached(6), "restart outside guard refused");
+  CHECK(findLine("Refused: pot outside guard band", m) && !servoAttached(10), "restart outside guard refused");
   send("g 60 960");
   m = mark();
   send("p 1472", 16500);
-  CHECK(findLine("15 s without a command", m) && !servoAttached(6), "15 s command timeout");
+  CHECK(findLine("15 s without a command", m) && !servoAttached(10), "15 s command timeout");
   send("p 1490", 300);
   m = mark();
   send("");
-  CHECK(findLine("STOP: user", m) && !servoAttached(6), "empty line stops immediately");
+  CHECK(findLine("STOP: user", m) && !servoAttached(10), "empty line stops immediately");
 
   printf("[d] servo 2 (inverted mechanics)\n");
   send("s 2");
   send("p 1535", 20);
-  CHECK(servoAttached(7) && !servoAttached(6) && g_servoPulse[7] == 1535, "servo 2 on D7 only, preloaded pulse");
+  CHECK(servoAttached(11) && !servoAttached(10) && g_servoPulse[11] == 1535, "servo 2 on D11 only, preloaded pulse");
   runLoop(1200);
   show(lastLine("S2 RUN"));
   CHECK(lastLine("S2 RUN")->find("MOVING") != std::string::npos, "servo 2 moves, pot A1 responds");

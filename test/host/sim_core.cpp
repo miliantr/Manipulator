@@ -6,6 +6,7 @@
 #include "SD.h"
 #include "EEPROM.h"
 #include "Keypad.h"
+#include "sim_plant.h"
 
 // ---- provided by the plant (sim_main.cpp) -------------------------------------
 int plant_analog(uint8_t pin);
@@ -35,7 +36,8 @@ std::mt19937 g_simRng(12345);
 
 volatile uint8_t TCCR3A, TCCR3B, TIFR3, TIMSK3;
 volatile uint16_t TCNT3, ICR3;
-volatile uint8_t g_portB = 0;
+// Output port registers, indexed like the Arduino core (PA=1 ... PL=12).
+static volatile uint8_t s_ports[13];
 static volatile uint8_t s_portDummy = 0;
 static uint8_t s_pins[70];
 
@@ -109,25 +111,45 @@ void delayMicroseconds(unsigned int us) { sim_consume(us); }
 int analogRead(uint8_t pin) { sim_consume(112); return plant_analog(pin); }
 void pinMode(uint8_t, uint8_t) { sim_consume(2); }
 
-uint8_t digitalPinToPort(uint8_t pin) { return ((pin >= 10 && pin <= 13) || (pin >= 50 && pin <= 53)) ? 2 : 1; }
-uint8_t digitalPinToBitMask(uint8_t pin) {
-  switch (pin) {
-    case 10: return 0x10; case 11: return 0x20; case 12: return 0x40; case 13: return 0x80;
-    case 53: return 0x01; case 52: return 0x02; case 51: return 0x04; case 50: return 0x08;
-    default: return (uint8_t)(1u << (pin % 8));
-  }
+// Arduino Mega 2560 pin -> port / bit (D0..D53; analog pins are not outputs here).
+enum { PA = 1, PB, PC, PD, PE, PF, PG, PH, PJ = 10, PK, PL };
+static const uint8_t kPinPort[54] = {
+  PE, PE, PE, PE, PG, PE, PH, PH, PH, PH,   // D0..D9
+  PB, PB, PB, PB, PJ, PJ, PH, PH, PD, PD,   // D10..D19
+  PD, PD, PA, PA, PA, PA, PA, PA, PA, PA,   // D20..D29
+  PC, PC, PC, PC, PC, PC, PC, PC, PD, PG,   // D30..D39
+  PG, PG, PL, PL, PL, PL, PL, PL, PL, PL,   // D40..D49
+  PB, PB, PB, PB };                         // D50..D53
+static const uint8_t kPinBit[54] = {
+  0, 1, 4, 5, 5, 3, 3, 4, 5, 6,
+  4, 5, 6, 7, 1, 0, 1, 0, 3, 2,
+  1, 0, 0, 1, 2, 3, 4, 5, 6, 7,
+  7, 6, 5, 4, 3, 2, 1, 0, 7, 2,
+  1, 0, 7, 6, 5, 4, 3, 2, 1, 0,
+  3, 2, 1, 0 };
+uint8_t digitalPinToPort(uint8_t pin) { return pin < 54 ? kPinPort[pin] : 0; }
+uint8_t digitalPinToBitMask(uint8_t pin) { return pin < 54 ? (uint8_t)(1u << kPinBit[pin]) : 0; }
+volatile uint8_t* portOutputRegister(uint8_t port) { return (port >= 1 && port <= 12) ? &s_ports[port] : &s_portDummy; }
+
+// Output level of a pin as the port register holds it (port writes from the
+// step ISR included).
+int sim_pin_level(uint8_t pin) {
+  return pin < 54 && (s_ports[kPinPort[pin]] & digitalPinToBitMask(pin)) ? 1 : 0;
 }
-volatile uint8_t* portOutputRegister(uint8_t port) { return port == 2 ? &g_portB : &s_portDummy; }
+// TB6600 wired common cathode on PUL+ = D5, DIR+ = D6, ENA+ = D7: ENA HIGH = off.
+bool sim_driver_enabled() { return sim_pin_level(SIM_PIN_ENA) == 0; }
 
 void digitalWrite(uint8_t pin, uint8_t val) {
   sim_consume(4);
-  if (digitalPinToPort(pin) == 2) {
+  if (pin < 54) {
     // Sketches that bit-bang STEP with digitalWrite: rising edge = one step.
-    if (pin == 10 && val && !(g_portB & 0x10)) plant_step((g_portB & 0x20) ? +1 : -1, (g_portB & 0x40) == 0);
+    if (pin == SIM_PIN_STEP && val && !sim_pin_level(SIM_PIN_STEP))
+      plant_step(sim_pin_level(SIM_PIN_DIR) ? +1 : -1, sim_driver_enabled());
     const bool prev = s_intEnabled;           // real digitalWrite is interrupt-safe
     s_intEnabled = false;
-    if (val) g_portB = g_portB | digitalPinToBitMask(pin);
-    else g_portB = g_portB & (uint8_t)~digitalPinToBitMask(pin);
+    volatile uint8_t& port = s_ports[kPinPort[pin]];
+    if (val) port = port | digitalPinToBitMask(pin);
+    else port = port & (uint8_t)~digitalPinToBitMask(pin);
     s_intEnabled = prev;
   }
   s_pins[pin] = val;
@@ -138,9 +160,9 @@ int digitalRead(uint8_t pin) { return s_pins[pin]; }
 // optocoupler inputs ignore pulses shorter than 2.5 us (40 cycles at 16 MHz).
 long g_shortPulses = 0;
 void sim_delay_cycles(unsigned long n) {
-  if (g_portB & 0x10) {
+  if (sim_pin_level(SIM_PIN_STEP)) {
     if (n + 8 < 40) g_shortPulses++;           // + the cycles before the delay
-    else plant_step((g_portB & 0x20) ? +1 : -1, (g_portB & 0x40) == 0);
+    else plant_step(sim_pin_level(SIM_PIN_DIR) ? +1 : -1, sim_driver_enabled());
   }
   sim_consume((n + 15) / 16);
 }
@@ -222,7 +244,7 @@ static int s_spiIdx = 0;
 uint8_t sim_spi_transfer(uint8_t b) {
   sim_consume(4);
   if (g_spiLoopback) return b;
-  if (g_portB & 0x01) { s_spiIdx = 0; return 0xFF; }   // card deselected
+  if (sim_pin_level(53)) { s_spiIdx = 0; return 0xFF; }   // card deselected (CS = D53)
   if (!g_fs.present) return 0xFF;
   return (++s_spiIdx == 8) ? 0x01 : 0xFF;             // R1 "idle" after CMD0
 }
@@ -312,7 +334,7 @@ void sim_hw_reset() {
   TCCR3A = TCCR3B = TIFR3 = TIMSK3 = 0;
   TCNT3 = 0;
   ICR3 = 0;
-  g_portB = 0;             // pins high-Z -> treat as LOW
+  for (auto& p : s_ports) p = 0;   // pins high-Z -> treat as LOW
   s_intEnabled = true;
   s_isrPending = false;
   Serial.in.clear();

@@ -104,7 +104,9 @@ static void reboot() {
   R = new RobotController();
   R->begin();
 }
-static bool driverEnabled() { extern volatile uint8_t g_portB; return (g_portB & 0x40) == 0; }
+static bool driverEnabled() { return sim_driver_enabled(); }
+static_assert(PIN_STEP == SIM_PIN_STEP && PIN_DIR == SIM_PIN_DIR && PIN_ENABLE == SIM_PIN_ENA,
+              "simulator stepper pins differ from Config.h");
 static bool anyServoAttached() {
   for (auto& p : sp) if (g_servoAttached[p.pin]) return true;
   return false;
@@ -941,7 +943,9 @@ static void testPotSpikes() {
   runMs(120);
   cmd("mon off");
   const std::string* r = findLine("R1:", m);
-  CHECK(r && r->find("R1:412") != std::string::npos, "'mon raw' shows raw counts: %s", r ? r->c_str() : "?");
+  int r1 = -1;
+  if (r) sscanf(r->c_str(), "R1:%d", &r1);
+  CHECK(abs(r1 - 412) <= 3, "'mon raw' shows raw counts (true R1 = 412 +- noise): %s", r ? r->c_str() : "?");
   sp[0].theta = 100; runMs(50);
   cmd("cal pot 1 lo 0");
   sp[0].theta = 160; runMs(50);

@@ -17,10 +17,11 @@ uint8_t s_stepMask = 0;
 uint8_t s_dirMask = 0;
 }
 
-// One step per timer period. Runs with interrupts disabled (~5 us).
-// STEP, DIR and ENABLE share PORTB with the SD chip select (D53); all main-code
-// writes to PORTB use digitalWrite(), which is interrupt-safe, so the
-// read-modify-write below cannot corrupt them.
+// One step per timer period. Runs with interrupts disabled (~6 us).
+// STEP is on PORTE (with Serial0), DIR and ENA share PORTH with servos 3/4
+// (D8/D9) and Serial2. All main-code writes to these ports use digitalWrite(),
+// which is interrupt-safe, and the Servo ISR cannot interrupt this one, so the
+// read-modify-write below cannot corrupt the other pins.
 ISR(TIMER3_CAPT_vect) {
   const int8_t d = s_dir;
   if (d == 0) return;
