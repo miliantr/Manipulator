@@ -1,0 +1,84 @@
+#pragma once
+
+#include "Kinematics.h"
+#include <Servo.h>
+
+namespace arm {
+constexpr float BASE_START_DEG = 160.0f;
+constexpr int BASE_START_RAW = 1800;
+constexpr uint16_t CONTROL_MS = 20;
+constexpr uint16_t MOTION_TIMEOUT_MS = 1800;
+constexpr int16_t JAW_OPEN_US = 500, JAW_CLOSED_US = 2500;
+// Максимальный темп задания, градусы/с. Для J1 он также ограничивает частоту STEP.
+constexpr float SERVO_SPEED_DEG_S = 60.0f;
+constexpr float NEMA17_SPEED_DEG_S = 54.0f;
+static_assert(SERVO_SPEED_DEG_S > 0 && NEMA17_SPEED_DEG_S > 0, "Positive drive speeds required");
+inline float axisSpeed(uint8_t axis) { return axis == 0 ? NEMA17_SPEED_DEG_S : SERVO_SPEED_DEG_S; }
+constexpr uint8_t SHOULDER = 1;  // J2 в массивах с индексами 0..4.
+inline float positionTolerance(uint8_t axis) { return axis == 0 ? 0.5f : 1.5f; }
+class Drives {
+public:
+  void begin();
+  bool sample();
+  Pose latestPose() const;
+  bool capturePose(Pose &out);  // Свежий кадр для record/stop, без задержки межкадрового фильтра.
+  bool returningShoulder() const { return shoulderReturn; }
+  bool onlyBaseBusError() const { return badAxis == 1 && readings[0].state == BUS_ERROR; }
+  float baseAngle() const { return readings[0].angle; }
+  uint8_t firstInvalid(uint8_t mask) const;
+  void printRaw() const;
+  void printFeedback(uint8_t joint); // Строка последнего измерения J1..J5.
+  void release();
+  void stopOnFault(uint8_t failedJoint);
+  uint8_t serviceFaultHold(uint32_t now);
+  bool outputsEngaged();
+  void pauseBase();
+  void setEndpoint(const Pose &end, uint8_t mask, uint8_t descendingTeachAxes = 0);
+  void target(const Pose &next, uint8_t mask);
+  void pulse();                     // Частый вызов из loop для TB6600.
+  bool regulate(uint32_t now, bool basePaused = false);
+  bool near(const Pose &other, uint8_t mask, float tolerance) const;
+  bool canAdvancePlayback(const Pose &end, uint8_t mask, float tolerance) const;
+  bool reached(const Pose &goal, uint8_t mask) const;
+  bool atTarget(uint8_t axis, float goal, float tolerance) const;
+  Pose measured = {}, wanted = {}; // Измеренная поза и промежуточное задание текущего цикла.
+  bool valid = false;
+  uint8_t active = 0, badAxis = 0;
+private:
+  enum SampleState : uint8_t { GOOD, BUS_ERROR, MAGNET_ERROR, ADC_RAIL, ANGLE_LIMIT, UPPER_MARGIN, ANGLE_JUMP };
+  struct Reading {
+    float raw, angle;
+    SampleState state;
+    bool usable() const { return state == GOOD || state == UPPER_MARGIN; }
+  };
+  Reading readings[AXES] = {};
+  Reading readAxis(uint8_t axis);
+  struct History { float a, b, c; uint32_t since; bool ready; };
+  History history[AXES-1] = {};
+  float filterAngle(uint8_t axis, float angle, uint32_t now);
+  void stopOutputs(bool keepLoadAxes);
+  bool motionResponding(uint8_t axis, int8_t dir, float angle, uint32_t now);
+  bool driveAxis(uint8_t axis, float goal, uint32_t now, bool gentle);
+  uint8_t faultHold = 0;
+  Pose holdPose = {}, pausedPose = {};
+  uint16_t busErrors = 0;
+  uint8_t lastTxError = 0, lastRxCount = 0;
+  bool lastBusTimeout = false;
+  Servo servo[4];
+  int16_t lastJawPulseUs = -1;
+  uint8_t teachDescentMask = 0;
+  float elbowEndpoint = 0;
+  bool elbowAtEndpoint = false;
+  uint8_t elbowDriveFrames = 0;
+  struct Watch { int8_t direction; float angle; uint32_t since; };
+  Watch watch[AXES] = {};
+  bool shoulderReturn = false;
+  int8_t shoulderTrim = 0;
+  int shoulderConfirm = 0;
+  int8_t trimShoulder(float goal);
+  uint32_t returnSince = 0;
+  uint32_t stepIntervalUs = 0;
+  int8_t stepDirection = 0;
+  uint32_t lastPulse = 0;
+};
+}
