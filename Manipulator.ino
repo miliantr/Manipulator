@@ -8,12 +8,9 @@
  * mode fk    — при движении выводятся X/Y/Z и dX/dY/dZ, мм. Можно вести
  *              рукой со свободными приводами или использовать goto/jog.
  * mode ik    — preview/go X Y Z [0|90]; preview/go last [0|90] возвращает к позе из FK.
- * start — одновременный возврат J1 к сохранённому нулю,
- * J2..J4 к 90° и J5 к 0° (захват открыт).
- * Достигнув цели, каждая активная ось удерживает её по датчику. D9 остаётся
- * подключённым; около 90° локоть корректирует просадку короткими импульсами.
- * OK reached выдаётся после 200 мс совместного нахождения всех осей в допуске.
- * После start и play приводы продолжают удерживать конечную позу.
+ * start — одновременный возврат J1 к 160°, J2..J4 к 90° и закрытие захвата.
+ * После 200 мс в допуске start освобождает приводы. При завершении play
+ * основание J1 освобождается, а J2..J4 продолжают удерживать конечную позу.
  * При сбое связи с AS5600 во время start основание останавливается, а оси
  * с исправной обратной связью удерживают позу, пока контроллер повторяет чтение.
  * Ноль J1 берётся из zero up/flat. Его также можно задать отдельно:
@@ -218,13 +215,18 @@ void finishPathIfReached() {
     return;
   }
   pathMask = 0;  // Сегмент завершён. Регулятор продолжит удержание по drives.active.
-  if (!playing) { Serial.println(F("OK reached")); return; }
+  if (!playing) {
+    drives.releaseBase();
+    Serial.println(F("OK reached"));
+    return;
+  }
   if (playIndex == 0) {
     replayStartedMs = millis();
     Serial.println(F("OK first frame reached; replaying"));
   }
   if (++playIndex == lesson.count) {
     playing = false;
+    drives.releaseBase();
     drives.setEndpoint(endPose, ALL_AXES);  // Вернуть обычное удержание конечной позы.
     const uint32_t actualMs = millis() - replayStartedMs;
     Serial.print(F("OK playback complete recorded_ms=")); Serial.print(lesson.time(lesson.count-1));
@@ -318,6 +320,7 @@ bool frameReady() {
 
 bool logging = false;
 uint32_t lastLogMs = 0;
+constexpr uint16_t LOG_INTERVAL_MS = 100;
 
 void logField(float value) {
 #ifdef ARDUINO_ARCH_AVR
@@ -328,7 +331,7 @@ void logField(float value) {
 }
 
 void logSample(uint32_t now) {
-  if (!logging || (mode != TEACH && mode != IK) || now - lastLogMs < 100) return;
+  if (!logging || (mode != TEACH && mode != IK) || now - lastLogMs < LOG_INTERVAL_MS) return;
   lastLogMs = now;
   Serial.print(F("DATA,"));
   Serial.print(static_cast<unsigned long>(now));
@@ -452,7 +455,7 @@ void serviceConsoleReport() {
     case 3: Serial.println(F("J1 base 75..250; J2 shoulder, J3 elbow, J4 wrist, J5 jaws 0..90 deg")); break;
     case 4: Serial.println(F("J2..J5 feedback above 90: UPPER_MARGIN; at 100: OUT_OF_RANGE. stop or mode change releases drives.")); break;
     case 5: Serial.println(F("joy/fk: goto J angle | jog J delta; all modes: grip open | grip close; diag shows D11")); break;
-    case 6: Serial.println(F("teach: record | stop | play (holds final pose) | save (EEPROM) | load")); break;
+    case 6: Serial.println(F("teach: record | stop | play (J1 released at end) | save (EEPROM) | load")); break;
     case 7: Serial.println(F("zero flat|up S1 S2 S3 S4   (each sign: 1 or -1; drives released)")); break;
     case 8: Serial.println(F("zero pose A B C [S1 S2 S3 S4]: absolute link pitches from horizontal (deg); saved signs optional")); break;
     case 9: Serial.println(F("fk: measured XYZ and deltas in mm; pos forces a reading")); break;
@@ -488,6 +491,8 @@ void selectMode(const char *name) {
     haveReport = false;
     reportedInvalid = false;
   }
+  logging = (next == TEACH || next == IK);
+  if (logging) lastLogMs = millis() - LOG_INTERVAL_MS;
   Serial.print(F("OK mode ")); Serial.println(name);
   if ((next == FK || next == IK) && !frameReady()) return;
   if (next == FK && sensorReady()) reportFK(true, false);
@@ -827,7 +832,7 @@ void setup() {
   referenced = loadReference(reference);
   lesson.load();
   drives.sample();
-  Serial.println(F("Mega arm ready | modes-10 | JOY | ? checks serial; type help;"));
+  Serial.println(F("Mega arm ready | modes-14 | JOY | ? checks serial; type help;"));
   Serial.println(referenced ? F("Reference loaded") : F("FK/IK: set reference with zero pose, zero up or zero flat; see help"));
 }
 

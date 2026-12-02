@@ -15,6 +15,7 @@ constexpr int ADC_ZERO[] = {215, 215, 215, 580}, ADC_NINETY[] = {760, 800, 820, 
 constexpr int16_t PWM_US[3][3] = {{1260,1472,1710}, {1280,1472,1690}, {1250,1472,1685}};
 constexpr float STEPS_PER_DEG = 3200.0f / 360.0f;
 constexpr float APPROACH_DEG = 8.0f, POT_HARD_MAX_DEG = 100.0f;
+constexpr float JAW_OPEN_FEEDBACK_MARGIN_DEG = 5.0f;
 constexpr uint16_t RETURN_TIMEOUT_MS = 2500;
 constexpr uint8_t ELBOW = 2;  // J3, A2/D9.
 constexpr float ELBOW_HOLD_DEG = 0.75f;  // Начать коррекцию до выхода из допуска start (1,5°).
@@ -45,43 +46,65 @@ void Drives::begin() {
   Wire.setWireTimeout(3000, true);
 }
 
-Drives::Reading Drives::readAxis(uint8_t i) {
-  float raw, angle;
-  if (i == 0) {
-    Wire.clearWireTimeoutFlag();
-    Wire.beginTransmission(0x36);
-    Wire.write(0x0b);  // STATUS, затем два байта RAW ANGLE.
-    const uint8_t tx = Wire.endTransmission(false);
-    const uint8_t rx = tx == 0 ? Wire.requestFrom(uint8_t(0x36), uint8_t(3)) : 0;
-    const bool timedOut = Wire.getWireTimeoutFlag();
-    if (tx != 0 || rx != 3 || timedOut) {
-      if (busErrors < UINT16_MAX) ++busErrors;
-      lastTxError = tx;
-      lastRxCount = rx;
-      lastBusTimeout = timedOut;
-      return {NAN, NAN, BUS_ERROR};
-    }
-    const uint8_t status = Wire.read(), hi = Wire.read(), lo = Wire.read();
-    raw = static_cast<float>(((hi & 15) << 8) | lo);
-    if ((status & 0x38) != 0x20) return {raw, NAN, MAGNET_ERROR};
-    angle = BASE_START_DEG + (raw - BASE_START_RAW) * (360.0f / 4096);
-    if (angle >= 360.0f) angle -= 360.0f;
-  } else {
-    const uint8_t k = i - 1;
-    analogRead(ADC_PIN[k]);  // Первый отсчёт после переключения мультиплексора.
-    uint16_t values[5];
-    for (uint8_t n = 0; n < 5; ++n) {
-      const uint16_t value = analogRead(ADC_PIN[k]);
-      uint8_t j = n;
-      while (j && values[j-1] > value) { values[j] = values[j-1]; --j; }
-      values[j] = value;
-    }
-    raw = values[2];  // Медиана пяти отсчётов АЦП в текущем цикле.
-    if (raw <= 1 || raw >= 1022) return {raw, NAN, ADC_RAIL};
-    angle = (raw - float(ADC_ZERO[k])) * 90.0f / float(ADC_NINETY[k] - ADC_ZERO[k]);
-    if (angle >= POT_HARD_MAX_DEG) return {raw, angle, ANGLE_LIMIT};
-    if (angle > upper(i)) return {raw, angle, UPPER_MARGIN};
+Drives::Reading Drives::readBase() {
+  Wire.clearWireTimeoutFlag();
+  Wire.beginTransmission(0x36);
+  Wire.write(0x0b);  // STATUS, RAW ANGLE high, RAW ANGLE low.
+  baseTx = Wire.endTransmission(false);
+  uint8_t bytes[3];
+  const uint8_t requested = sizeof(bytes);
+  const uint8_t received = baseTx == 0 ? Wire.requestFrom(uint8_t(0x36), requested) : 0;
+  baseTimeout = Wire.getWireTimeoutFlag();
+  baseRx = 0;
+  while (baseRx < received && baseRx < requested) {
+    const int value = Wire.read();
+    if (value < 0) break;
+    bytes[baseRx++] = static_cast<uint8_t>(value);
   }
+  if (baseTx != 0 || received != requested || baseRx != requested || baseTimeout) {
+    if (busErrors < UINT16_MAX) ++busErrors;
+    return {NAN, NAN, BUS_ERROR};
+  }
+  const uint8_t status = bytes[0];
+  const float raw = static_cast<float>(((bytes[1] & 15) << 8) | bytes[2]);
+  if ((status & 0x38) != 0x20) return {raw, NAN, MAGNET_ERROR};
+  float angle = BASE_START_DEG + (raw - BASE_START_RAW) * (360.0f / 4096);
+  if (angle >= 360.0f) angle -= 360.0f;
+  return {raw, angle, inRange(0, angle, 2.0f) ? GOOD : ANGLE_LIMIT};
+}
+
+Drives::Reading Drives::readAxis(uint8_t i) {
+  if (i == 0) {
+    const Reading first = readBase();
+    const bool rail = first.state == ANGLE_LIMIT && (first.raw == 0 || first.raw == 4095);
+    if (!rail && first.state != BUS_ERROR) return first;
+
+    // No STEP pulses during these bounded reads. Never substitute a cached angle.
+    const Reading retry = readBase();
+    if (!retry.usable()) return retry;
+    const Reading confirm = readBase();
+    if (!confirm.usable()) return confirm;
+    if (fabsf(retry.angle - confirm.angle) > positionTolerance(0))
+      return {confirm.raw, confirm.angle, ANGLE_JUMP};
+    if (baseReadsRecovered < UINT16_MAX) ++baseReadsRecovered;
+    return confirm;
+  }
+  const uint8_t k = i - 1;
+  analogRead(ADC_PIN[k]);  // Первый отсчёт после переключения мультиплексора.
+  uint16_t values[5];
+  for (uint8_t n = 0; n < 5; ++n) {
+    const uint16_t value = analogRead(ADC_PIN[k]);
+    uint8_t j = n;
+    while (j && values[j-1] > value) { values[j] = values[j-1]; --j; }
+    values[j] = value;
+  }
+  const float raw = values[2];  // Медиана пяти отсчётов АЦП в текущем цикле.
+  if (raw <= 1 || raw >= 1022) return {raw, NAN, ADC_RAIL};
+  const float angle = (raw - float(ADC_ZERO[k])) * 90.0f / float(ADC_NINETY[k] - ADC_ZERO[k]);
+  if (i == GRIPPER && angle < lower(i))
+    return {raw, angle, angle >= lower(i) - JAW_OPEN_FEEDBACK_MARGIN_DEG ? LOWER_MARGIN : ANGLE_LIMIT};
+  if (angle >= POT_HARD_MAX_DEG) return {raw, angle, ANGLE_LIMIT};
+  if (angle > upper(i)) return {raw, angle, UPPER_MARGIN};
   if (inRange(i, angle, 2.0f)) return {raw, angle, GOOD};
   return {raw, angle, ANGLE_LIMIT};
 }
@@ -172,11 +195,12 @@ void Drives::printFeedback(uint8_t joint) {
   if (i > 0) {
     Serial.print(F(" raw0=")); Serial.print(ADC_ZERO[i-1]);
     Serial.print(F(" raw90=")); Serial.print(ADC_NINETY[i-1]);
-  } else if (busErrors) {
+  } else {
+    Serial.print(F(" tx=")); Serial.print(baseTx);
+    Serial.print(F(" rx=")); Serial.print(baseRx); Serial.print(F("/3"));
+    Serial.print(F(" timeout=")); Serial.print(baseTimeout ? 1 : 0);
     Serial.print(F(" I2C_errors=")); Serial.print(busErrors);
-    Serial.print(F(" last_tx=")); Serial.print(lastTxError);
-    Serial.print(F(" last_rx=")); Serial.print(lastRxCount); Serial.print(F("/3"));
-    Serial.print(F(" last_timeout=")); Serial.print(lastBusTimeout ? 1 : 0);
+    Serial.print(F(" recovered=")); Serial.print(baseReadsRecovered);
   }
   switch (r.state) {
     case GOOD:        Serial.println(F(" OK")); break;
@@ -185,6 +209,7 @@ void Drives::printFeedback(uint8_t joint) {
     case BUS_ERROR:   Serial.println(F(" I2C_ERROR")); break;
     case MAGNET_ERROR:Serial.println(F(" MAGNET_ERROR")); break;
     case UPPER_MARGIN:Serial.println(F(" UPPER_MARGIN")); break;
+    case LOWER_MARGIN:Serial.println(F(" LOWER_MARGIN")); break;
     case ANGLE_JUMP:  Serial.println(F(" ANGLE_JUMP")); break;
   }
   if (i == SHOULDER || i == ELBOW || i == 3) {
@@ -206,9 +231,20 @@ bool Drives::outputsEngaged() {
   return active || servo[SHOULDER-1].attached() || servo[ELBOW-1].attached();
 }
 
-void Drives::pauseBase() {
+void Drives::stopBaseSteps() {
   stepIntervalUs = 0;
   digitalWrite(STEP_PIN, LOW);
+  digitalWrite(ENABLE_PIN, LOW);
+  watch[0].direction = 0;
+}
+
+void Drives::releaseBase() {
+  stopBaseSteps();
+  active &= ~1U;
+}
+
+void Drives::pauseBase() {
+  stopBaseSteps();
   pausedPose = measured;
   pausedPose.deg[GRIPPER] = wanted.deg[GRIPPER];
   for (uint8_t i = 1; i < AXES; ++i)
@@ -246,9 +282,7 @@ void Drives::stopOutputs(bool keepLoadAxes) {
   elbowAtEndpoint = false;
   elbowDriveFrames = 0;
   active = 0;
-  stepIntervalUs = 0;
-  digitalWrite(STEP_PIN, LOW);
-  digitalWrite(ENABLE_PIN, LOW);
+  stopBaseSteps();
   for (uint8_t k = 0; k < 4; ++k) {
     if (servo[k].attached()) {
       if (keepLoadAxes && (k == SHOULDER-1 || k == ELBOW-1)) servo[k].writeMicroseconds(PWM_US[k][1]);
@@ -287,10 +321,7 @@ void Drives::target(const Pose &next, uint8_t mask) {
     }
     if (active & (1 << i)) continue;
     watch[i].direction = 0;
-    if (i == 0) {
-      digitalWrite(ENABLE_PIN, HIGH);
-      lastPulse = micros();
-    } else if (i != GRIPPER) {
+    if (i != 0 && i != GRIPPER) {
       servo[i-1].writeMicroseconds(PWM_US[i-1][1]);
       if (!servo[i-1].attached()) servo[i-1].attach(PWM_PIN[i-1]);
     }
@@ -403,11 +434,19 @@ bool Drives::driveAxis(uint8_t i, float goal, uint32_t now, bool gentle) {
   // Контроль застревания считает и промежутки между корректирующими импульсами.
   if (!motionResponding(i, dir, at, now)) return false;
   if (i == 0) {
+    if (!dir) {
+      if (stepIntervalUs) stopBaseSteps();
+      return true;
+    }
+    if (!stepIntervalUs) {
+      digitalWrite(ENABLE_PIN, HIGH);
+      lastPulse = micros();
+    }
     stepDirection = dir;
     // При отставании на 3° планировщик уже ждёт основание. Выходим на заданную
     // скорость в пределах этого окна, затем замедляемся по мере подхода к цели.
     const float stepsPerSecond = NEMA17_SPEED_DEG_S * constrain(fabsf(error) / 3.0f, 0.1f, 1.0f) * STEPS_PER_DEG;
-    stepIntervalUs = dir ? static_cast<uint32_t>(1000000.0f / stepsPerSecond) : 0;
+    stepIntervalUs = static_cast<uint32_t>(1000000.0f / stepsPerSecond);
     return true;
   }
   if (trimElbow && dir) {

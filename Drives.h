@@ -33,6 +33,7 @@ public:
   uint8_t serviceFaultHold(uint32_t now);
   bool outputsEngaged();
   void pauseBase();
+  void releaseBase();
   void setEndpoint(const Pose &end, uint8_t mask, uint8_t descendingTeachAxes = 0);
   void target(const Pose &next, uint8_t mask);
   void pulse();                     // Частый вызов из loop для TB6600.
@@ -45,25 +46,27 @@ public:
   bool valid = false;
   uint8_t active = 0, badAxis = 0;
 private:
-  enum SampleState : uint8_t { GOOD, BUS_ERROR, MAGNET_ERROR, ADC_RAIL, ANGLE_LIMIT, UPPER_MARGIN, ANGLE_JUMP };
+  enum SampleState : uint8_t { GOOD, BUS_ERROR, MAGNET_ERROR, ADC_RAIL, ANGLE_LIMIT, UPPER_MARGIN, LOWER_MARGIN, ANGLE_JUMP };
   struct Reading {
     float raw, angle;
     SampleState state;
-    bool usable() const { return state == GOOD || state == UPPER_MARGIN; }
+    bool usable() const { return state == GOOD || state == UPPER_MARGIN || state == LOWER_MARGIN; }
   };
   Reading readings[AXES] = {};
+  Reading readBase();
   Reading readAxis(uint8_t axis);
   struct History { float a, b, c; uint32_t since; bool ready; };
   History history[AXES-1] = {};
   float filterAngle(uint8_t axis, float angle, uint32_t now);
   void stopOutputs(bool keepLoadAxes);
+  void stopBaseSteps();
   bool motionResponding(uint8_t axis, int8_t dir, float angle, uint32_t now);
   bool driveAxis(uint8_t axis, float goal, uint32_t now, bool gentle);
   uint8_t faultHold = 0;
   Pose holdPose = {}, pausedPose = {};
-  uint16_t busErrors = 0;
-  uint8_t lastTxError = 0, lastRxCount = 0;
-  bool lastBusTimeout = false;
+  uint16_t busErrors = 0, baseReadsRecovered = 0;
+  uint8_t baseTx = 0, baseRx = 0;
+  bool baseTimeout = false;
   Servo servo[4];
   int16_t lastJawPulseUs = -1;
   uint8_t teachDescentMask = 0;
