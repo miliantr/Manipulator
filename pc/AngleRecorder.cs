@@ -4,11 +4,21 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.IO.Ports;
+using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
 
+[assembly: AssemblyTitle("Manipulator Control System")]
+[assembly: AssemblyDescription("Manipulator Control System")]
+[assembly: AssemblyProduct("Manipulator Control")]
+[assembly: AssemblyCopyright("V. D. Medvedev, Moscow Aviation Institute (MAI), 2027")]
+
 sealed class AngleFile : IDisposable
 {
+    const string Header = "session\tdevice_ms\tmode\tphase\tJ1_deg\tJ2_deg\tJ3_deg\tJ4_deg\tJ5_deg" +
+        "\tbase_x_mm\tbase_y_mm\tbase_z_mm\tshoulder_x_mm\tshoulder_y_mm\tshoulder_z_mm" +
+        "\telbow_x_mm\telbow_y_mm\telbow_z_mm\twrist_x_mm\twrist_y_mm\twrist_z_mm" +
+        "\tgrip_x_mm\tgrip_y_mm\tgrip_z_mm";
     readonly string path;
     StreamWriter writer;
     public long Rows { get; private set; }
@@ -23,20 +33,21 @@ sealed class AngleFile : IDisposable
             (fields[2] != "teach" && fields[2] != "ik") ||
             !uint.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out timestamp))
             return false;
-        for (int i = 4; i <= 8; i++)
+        for (int i = 4; i < fields.Length; i++)
         {
-            double angle;
-            if (fields[i].Length > 0 && !double.TryParse(fields[i],
+            if (fields[i].Length == 0) continue;
+            double value;
+            if (!double.TryParse(fields[i],
                 NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture, out angle)) return false;
+                CultureInfo.InvariantCulture, out value) || double.IsNaN(value) || double.IsInfinity(value)) return false;
         }
         if (writer == null)
         {
             writer = new StreamWriter(path, Rows > 0, new UTF8Encoding(true));
             writer.AutoFlush = true;
-            if (writer.BaseStream.Length <= Encoding.UTF8.GetPreamble().Length) writer.WriteLine("session\tdevice_ms\tmode\tphase\tJ1_deg\tJ2_deg\tJ3_deg\tJ4_deg\tJ5_deg");
+            if (writer.BaseStream.Length <= Encoding.UTF8.GetPreamble().Length) writer.WriteLine(Header);
         }
-        writer.WriteLine(session.ToString(CultureInfo.InvariantCulture) + "\t" + string.Join("\t", fields, 1, 8));
+        writer.WriteLine(session.ToString(CultureInfo.InvariantCulture) + "\t" + string.Join("\t", fields, 1, fields.Length - 1));
         Rows++;
         return true;
     }
@@ -46,13 +57,82 @@ sealed class AngleFile : IDisposable
 
 sealed class Recorder : Form
 {
-    readonly SerialPort port = new SerialPort("COM5", 115200);
+    const int HistoryLimit = 50;
+    static readonly Dictionary<string, string> EnglishText = new Dictionary<string, string> {
+        { "Система управления манипулятором", "Manipulator Control System" },
+        { "English", "Русский" },
+        { "COM-порт", "COM port" },
+        { "Обновить", "Refresh" },
+        { "Подключить", "Connect" },
+        { "Отключить", "Disconnect" },
+        { "Режим", "Mode" },
+        { "Стоп", "Stop" },
+        { "Стартовая поза", "Start pose" },
+        { "Открыть захват", "Open gripper" },
+        { "Закрыть захват", "Close gripper" },
+        { "Положение", "Position" },
+        { "Диагностика", "Diagnostics" },
+        { "Справка", "Help" },
+        { "Связь (?)", "Check connection (?)" },
+        { "Калибровка…", "Calibration…" },
+        { "Команды режима", "Mode commands" },
+        { "Выберите режим управления", "Select a control mode" },
+        { "Команды {0}", "{0} commands" },
+        { "Ответы платы", "Board responses" },
+        { "Последние {0} команд", "Last {0} commands" },
+        { "Отправить", "Send" },
+        { "Записать траекторию", "Record trajectory" },
+        { "Остановить обучение / движение", "Stop teaching / motion" },
+        { "Воспроизвести", "Play" },
+        { "Сохранить в EEPROM", "Save to EEPROM" },
+        { "Загрузить из EEPROM", "Load from EEPROM" },
+        { "Сустав", "Joint" },
+        { "Угол / шаг, °", "Angle / step, °" },
+        { "Задать угол", "Set angle" },
+        { "Сместить на шаг", "Jog" },
+        { "Отметить точку FK", "Mark FK point" },
+        { "X, мм", "X, mm" },
+        { "Y, мм", "Y, mm" },
+        { "Z, мм", "Z, mm" },
+        { "Губки", "Gripper" },
+        { "Сохранить", "Keep position" },
+        { "Открыть", "Open" },
+        { "Закрыть", "Close" },
+        { "Проверить XYZ", "Preview XYZ" },
+        { "Перейти в XYZ", "Move to XYZ" },
+        { "Проверить текущую", "Preview current pose" },
+        { "Проверить возврат в точку FK", "Preview return to FK point" },
+        { "Вернуться в точку FK", "Return to FK point" },
+        { "Калибровка", "Calibration" },
+        { "Сохранённые знаки для pose", "Use saved signs for pose" },
+        { "Ноль основания", "Set base zero" },
+        { "Вертикально", "Vertical" },
+        { "Горизонтально", "Horizontal" },
+        { "По углам A, B, C", "Use angles A, B, C" },
+        { "Начать запись в TXT", "Start TXT recording" },
+        { "Остановить запись в TXT", "Stop TXT recording" },
+        { "Ожидание ответа платы", "Waiting for board response" },
+        { "Идёт запись", "Recording" },
+        { "Запись выключена", "Recording off" },
+        { "{0}   |   строк: {1}   |   joint_angles.txt", "{0}   |   Rows: {1}   |   joint_angles.txt" },
+        { "Не удалось получить список портов.", "Could not list COM ports." },
+        { "Портов нет. Подключите плату и нажмите «Обновить».", "No ports found. Connect the board and click Refresh." },
+        { "Нет подключения", "Disconnected" },
+        { "{0} отключён", "{0} disconnected" },
+        { "{0} недоступен", "{0} unavailable" },
+        { "{0} подключён", "{0} connected" },
+        { "Ошибка записи joint_angles.txt: ", "Could not write joint_angles.txt: " },
+    };
+    bool english;
+    readonly SerialPort port = new SerialPort { BaudRate = 115200 };
     readonly Timer timer = new Timer { Interval = 40 };
     readonly AngleFile file;
     readonly Action<string> writeCommand;
-    readonly Label connection = Caption("COM5");
+    readonly Label connection = Caption("");
+    readonly ComboBox ports = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 95 };
+    readonly Button refreshPorts = ButtonFor("Обновить");
     readonly Label fileStatus = Caption("");
-    readonly Button connect = ButtonFor("Подключить COM5");
+    readonly Button connect = ButtonFor("Подключить");
     readonly Button fileToggle = ButtonFor("Начать запись в TXT");
     readonly TextBox messages = new TextBox { Dock = DockStyle.Fill, Multiline = true,
         ReadOnly = true, ScrollBars = ScrollBars.Vertical };
@@ -75,7 +155,7 @@ sealed class Recorder : Form
     {
         file = new AngleFile(path);
         writeCommand = transport ?? new Action<string>(port.WriteLine);
-        Text = "Манипулятор — управление и запись углов";
+        Text = "Система управления манипулятором";
         Font = new Font("Segoe UI", 9);
         ClientSize = new Size(950, 570);
         MinimumSize = new Size(760, 550);
@@ -85,9 +165,19 @@ sealed class Recorder : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Controls.Add(layout);
         var link = Row();
-        link.Controls.Add(connection);
+        link.Controls.Add(Caption("COM-порт"));
+        link.Controls.Add(ports);
+        link.Controls.Add(refreshPorts);
         link.Controls.Add(connect);
-        connect.Click += delegate { Open(); };
+        AddButton(link, "English", delegate {
+            english = !english;
+            ApplyLanguage(this);
+            RefreshCapture();
+        });
+        link.Controls.Add(connection);
+        refreshPorts.Click += delegate { RefreshPorts(); };
+        ports.SelectedIndexChanged += delegate { connect.Enabled = connected || ports.SelectedItem != null; };
+        connect.Click += delegate { if (connected) Disconnect(); else Open(); };
         AddRow(layout, link);
 
         modes.Controls.Add(Caption("Режим"));
@@ -119,7 +209,9 @@ sealed class Recorder : Form
         split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 31));
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         split.Controls.Add(Group("Ответы платы", messages), 0, 0);
-        split.Controls.Add(Group("Последние 5 команд", history), 1, 0);
+        var historyGroup = Group("", history);
+        SetCaption(historyGroup, "Последние {0} команд", HistoryLimit);
+        split.Controls.Add(historyGroup, 1, 0);
         AddRow(layout, split, true);
         history.SelectedIndexChanged += delegate {
             if (history.SelectedItem != null) {
@@ -141,10 +233,40 @@ sealed class Recorder : Form
         };
 
         port.WriteTimeout = 500;
-        if (transport == null) Shown += delegate { Open(); };
+        if (transport == null) Shown += delegate { RefreshPorts(); };
         timer.Tick += delegate { ReadPort(); };
         FormClosed += delegate { timer.Stop(); file.Dispose(); port.Dispose(); };
         SetConnected(false);
+        ApplyLanguage(this);
+    }
+
+    string Translate(string key)
+    {
+        string value;
+        return english && EnglishText.TryGetValue(key, out value) ? value : key;
+    }
+
+    void SetCaption(Control control, string key, params object[] args)
+    {
+        control.Tag = Tuple.Create(key, args);
+        control.Text = string.Format(Translate(key), args);
+    }
+
+    void ApplyLanguage(Control control)
+    {
+        var caption = control.Tag as Tuple<string, object[]>;
+        if (caption != null) {
+            control.Text = string.Format(Translate(caption.Item1), caption.Item2);
+        } else if (control is Label || control is ButtonBase || control is GroupBox || control is Form) {
+            if (EnglishText.ContainsKey(control.Text)) SetCaption(control, control.Text);
+        } else if (control is ComboBox && control.Tag is string[]) {
+            var combo = (ComboBox)control;
+            var choices = (string[])combo.Tag;
+            int selected = combo.SelectedIndex;
+            for (int i = 0; i < choices.Length; i++) combo.Items[i] = Translate(choices[i]);
+            combo.SelectedIndex = selected;
+        }
+        foreach (Control child in control.Controls) ApplyLanguage(child);
     }
 
     static FlowLayoutPanel Row()
@@ -196,6 +318,7 @@ sealed class Recorder : Form
         row.Controls.Add(Caption(label));
         var field = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
         field.Items.AddRange(choices);
+        if (Array.Exists(choices, EnglishText.ContainsKey)) field.Tag = choices;
         field.SelectedIndex = 0;
         row.Controls.Add(field);
         return field;
@@ -219,7 +342,8 @@ sealed class Recorder : Form
         foreach (var pair in modeButtons)
             pair.Value.BackColor = pair.Key == mode ? Color.LightBlue : SystemColors.Control;
         while (actions.Controls.Count > 0) actions.Controls[0].Dispose();
-        modeHeading.Text = mode == "" ? "Выберите режим управления" : "Команды " + mode.ToUpperInvariant();
+        if (mode == "") SetCaption(modeHeading, "Выберите режим управления");
+        else SetCaption(modeHeading, "Команды {0}", mode.ToUpperInvariant());
         if (mode == "teach") {
             AddCommand(actions, "Записать траекторию", "record");
             AddCommand(actions, "Остановить обучение / движение", "stop");
@@ -242,9 +366,10 @@ sealed class Recorder : Form
             AddButton(actions, "Проверить XYZ", delegate { Send("preview " + xyz()); });
             AddButton(actions, "Перейти в XYZ", delegate { Send("go " + xyz()); });
             AddCommand(actions, "Проверить текущую", "preview here");
-            AddButton(actions, "Проверить точку FK", delegate { Send("preview last" + jaws()); });
-            AddButton(actions, "К точке FK", delegate { Send("go last" + jaws()); });
+            AddButton(actions, "Проверить возврат в точку FK", delegate { Send("preview last" + jaws()); });
+            AddButton(actions, "Вернуться в точку FK", delegate { Send("go last" + jaws()); });
         }
+        ApplyLanguage(actions);
         RefreshCapture();
     }
 
@@ -272,6 +397,7 @@ sealed class Recorder : Form
             AddButton(row, "По углам A, B, C", delegate {
                 apply("zero pose " + Value(a) + " " + Value(b) + " " + Value(c) + (saved.Checked ? "" : suffix()));
             });
+            ApplyLanguage(dialog);
             dialog.ShowDialog(this);
         }
     }
@@ -299,10 +425,10 @@ sealed class Recorder : Form
                 }
                 logRequests.Enqueue(waiting ? captureRequest : -1);
             } else if (string.Equals(cmd, "log off", StringComparison.OrdinalIgnoreCase)) EndCapture();
-            if (history.Items.Count == 5) history.Items.RemoveAt(4);
+            if (history.Items.Count == HistoryLimit) history.Items.RemoveAt(HistoryLimit - 1);
             history.Items.Insert(0, cmd);
             Note("> " + cmd);
-        } catch (Exception error) { Disconnected(error); }
+        } catch (Exception error) { Disconnect(error); }
     }
 
     bool SupportsCapture { get { return mode == "teach" || mode == "ik"; } }
@@ -317,15 +443,17 @@ sealed class Recorder : Form
     void RefreshCapture()
     {
         fileToggle.Enabled = connected && SupportsCapture;
-        fileToggle.Text = waiting || capturing ? "Остановить запись в TXT" : "Начать запись в TXT";
+        SetCaption(fileToggle, waiting || capturing ? "Остановить запись в TXT" : "Начать запись в TXT");
         string state = waiting ? "Ожидание ответа платы" : capturing ? "Идёт запись" : "Запись выключена";
-        fileStatus.Text = state + "   |   строк: " + file.Rows + "   |   joint_angles.txt";
+        fileStatus.Text = string.Format(Translate("{0}   |   строк: {1}   |   joint_angles.txt"), Translate(state), file.Rows);
     }
 
     void SetConnected(bool value)
     {
         connected = value;
-        connect.Visible = !value;
+        ports.Enabled = refreshPorts.Enabled = !value;
+        SetCaption(connect, value ? "Отключить" : "Подключить");
+        connect.Enabled = value || ports.SelectedItem != null;
         modes.Enabled = common.Enabled = actions.Enabled = send.Enabled = entry.Enabled = value;
         RefreshCapture();
     }
@@ -336,29 +464,58 @@ sealed class Recorder : Form
         messages.AppendText(line + Environment.NewLine);
     }
 
-    void Disconnected(Exception error)
+    void RefreshPorts()
+    {
+        try { SetPortList(SerialPort.GetPortNames()); }
+        catch (Exception error) {
+            SetPortList(new string[0]);
+            SetCaption(connection, "Не удалось получить список портов.");
+            Note(error.Message);
+        }
+    }
+
+    void SetPortList(string[] names)
+    {
+        string previous = ports.SelectedItem as string;
+        Array.Sort(names, StringComparer.OrdinalIgnoreCase);
+        ports.Items.Clear();
+        ports.Items.AddRange(names);
+        int index = previous == null ? -1 : ports.Items.IndexOf(previous);
+        if (index < 0) index = ports.Items.IndexOf("COM5");
+        ports.SelectedIndex = index >= 0 ? index : (names.Length == 1 ? 0 : -1);
+        connect.Enabled = ports.SelectedItem != null;
+        SetCaption(connection, names.Length == 0 ? "Портов нет. Подключите плату и нажмите «Обновить»." : "Нет подключения");
+    }
+
+    void Disconnect(Exception error = null)
     {
         timer.Stop();
         SetConnected(false);
         EndCapture();
         SetMode("");
-        if (port.IsOpen) port.Close();
-        connection.Text = "COM5 недоступен. Закройте монитор Arduino IDE и подключитесь снова.";
-        Note(error.Message);
+        pending = "";
+        logRequests.Clear();
+        try { if (port.IsOpen) port.Close(); }
+        catch (Exception closeError) { Note(closeError.Message); }
+        SetCaption(connection, error == null ? "{0} отключён" : "{0} недоступен", port.PortName);
+        if (error != null) Note(error.Message);
     }
 
     void Open()
     {
+        string selected = ports.SelectedItem as string;
+        if (selected == null || connected) return;
         try {
+            port.PortName = selected;
             port.Open();
             session++;
             pending = "";
             logRequests.Clear();
             SetConnected(true);
-            connection.Text = "COM5 подключён";
+            SetCaption(connection, "{0} подключён", selected);
             entry.Focus();
             timer.Start();
-        } catch (Exception error) { Disconnected(error); }
+        } catch (Exception error) { Disconnect(error); }
     }
 
 
@@ -373,7 +530,7 @@ sealed class Recorder : Form
                 pending = pending.Substring(end+1);
                 HandleLine(line);
             }
-        } catch (Exception error) { Disconnected(error); }
+        } catch (Exception error) { Disconnect(error); }
     }
 
     void HandleLine(string line)
@@ -388,7 +545,7 @@ sealed class Recorder : Form
                 if (file.Append(line, session)) RefreshCapture();
             } catch (Exception error) {
                 EndCapture();
-                Note("Ошибка записи joint_angles.txt: " + error.Message);
+                Note(Translate("Ошибка записи joint_angles.txt: ") + error.Message);
             }
             return;
         }
