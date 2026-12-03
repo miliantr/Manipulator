@@ -120,15 +120,14 @@ void plan(const Pose &end, uint8_t mask, bool independentLift) {
   pathElapsed = 0;
   shoulderDuration = 0;
   const bool recordedSegment = playing && playIndex > 0;
-  pathDuration = CONTROL_MS;
-  bool stationary = recordedSegment;
+  // Отметки времени задают ритм записи. Ограничения скорости могут только удлинить сегмент.
+  pathDuration = recordedSegment ? lesson.time(playIndex) - lesson.time(playIndex-1) : CONTROL_MS;
   uint8_t descendingTeachAxes = 0;
   for (uint8_t i = 0; i < AXES; ++i) {
     if (!(mask & (1 << i))) continue;
     // Повторная ручная команда продолжает предыдущую уставку, в том числе для удерживаемых осей.
     if ((independentLift || mode == IK) && (drives.active & (1 << i))) fromPose.deg[i] = drives.wanted.deg[i];
     // При ручной команде губки получают конечную цель сразу. A4 подтверждает прибытие.
-    if (fromPose.deg[i] != end.deg[i]) stationary = false;
     if (i == GRIPPER && !recordedSegment && gripEndpoint(end.deg[i])) fromPose.deg[i] = end.deg[i];
     if (i == GRIPPER) continue; // Binary jaw events have no interpolated travel time.
     const float delta = end.deg[i] - fromPose.deg[i];
@@ -143,7 +142,6 @@ void plan(const Pose &end, uint8_t mask, bool independentLift) {
     if (independentLift && liftingShoulder(i, delta)) shoulderDuration = max(uint32_t(20), travel);
     pathDuration = max(pathDuration, travel);
   }
-  if (stationary) pathDuration = lesson.time(playIndex) - lesson.time(playIndex-1);
   drives.setEndpoint(end, mask, descendingTeachAxes);
   drives.target(fromPose, mask);
 }
@@ -832,7 +830,7 @@ void setup() {
   referenced = loadReference(reference);
   lesson.load();
   drives.sample();
-  Serial.println(F("Mega arm ready | modes-14 | JOY | ? checks serial; type help;"));
+  Serial.println(F("Mega arm ready | modes-15 | JOY | ? checks serial; type help;"));
   Serial.println(referenced ? F("Reference loaded") : F("FK/IK: set reference with zero pose, zero up or zero flat; see help"));
 }
 
