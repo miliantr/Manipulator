@@ -8,6 +8,7 @@
  * mode fk    — при движении выводятся X/Y/Z и dX/dY/dZ, мм. Можно вести
  *              рукой со свободными приводами или использовать goto/jog.
  * mode ik    — preview/go X Y Z [0|90]; preview/go last [0|90] возвращает к позе из FK.
+ *              grip off снимает сигнал с J5. Сначала установите предмет на опору.
  * start — одновременный возврат J1 к 160°, J2..J4 к 90° и закрытие захвата.
  * После 200 мс в допуске start освобождает приводы. При завершении play
  * основание J1 освобождается, а J2..J4 продолжают удерживать конечную позу.
@@ -85,6 +86,8 @@ bool movingToStart = false;
 uint8_t startStableSamples = 0;
 constexpr uint8_t START_STABLE_SAMPLES = 1 + 200 / CONTROL_MS;
 constexpr uint16_t BASE_RETRY_MS = 160;
+// По A4 сомкнутые пустые губки могут показывать 85–90°.
+constexpr float REPLAY_CLOSED_TOLERANCE_DEG = 6.0f;
 bool waitingForBase = false;
 uint32_t baseWaitSince = 0;
 uint8_t baseGoodSamples = 0;
@@ -127,7 +130,7 @@ void plan(const Pose &end, uint8_t mask, bool independentLift) {
     if (!(mask & (1 << i))) continue;
     // Повторная ручная команда продолжает предыдущую уставку, в том числе для удерживаемых осей.
     if ((independentLift || mode == IK) && (drives.active & (1 << i))) fromPose.deg[i] = drives.wanted.deg[i];
-    // При ручной команде губки получают конечную цель сразу. A4 подтверждает прибытие.
+    // При ручной команде губки получают конечную цель сразу.
     if (i == GRIPPER && !recordedSegment && gripEndpoint(end.deg[i])) fromPose.deg[i] = end.deg[i];
     if (i == GRIPPER) continue; // Binary jaw events have no interpolated travel time.
     const float delta = end.deg[i] - fromPose.deg[i];
@@ -136,13 +139,13 @@ void plan(const Pose &end, uint8_t mask, bool independentLift) {
       const bool finishingDescent = delta == 0 && drives.measured.deg[i] - end.deg[i] > positionTolerance(i);
       if (delta < 0 || finishingDescent) descendingTeachAxes |= 1 << i;
     }
-    const uint32_t travel = static_cast<uint32_t>(ceilf(fabsf(delta) * 1000 / axisSpeed(i)));
+    const uint32_t travel = axisTravelMs(i, delta);
     // В ручном режиме плечо может закончить подъём раньше остальных осей.
     // Для IK и воспроизведения все оси проходят сегмент синхронно.
     if (independentLift && liftingShoulder(i, delta)) shoulderDuration = max(uint32_t(20), travel);
     pathDuration = max(pathDuration, travel);
   }
-  drives.setEndpoint(end, mask, descendingTeachAxes);
+  drives.setEndpoint(end, mask, descendingTeachAxes, playing);
   drives.target(fromPose, mask);
 }
 
@@ -179,12 +182,17 @@ void advancePath(uint32_t dt) {
     uint32_t remaining = min(dt, uint32_t(50));
     // Переносим остаток такта через границу кадра. На промежуточных кадрах
     // достаточно следования с допуском, первый и последний требуют подтверждения.
-    while (followingRecording && playIndex + 1 < lesson.count && remaining >= pathDuration - pathElapsed) {
-      remaining -= pathDuration - pathElapsed;
+    for (;;) {
+      const uint32_t step = min(remaining, pathDuration - pathElapsed);
+      pathElapsed += step;
+      if (!followingRecording || pathElapsed < pathDuration) break;
+      // Событие губок исполняется на границе кадра, в том числе последнего.
+      if (step && fromPose.deg[GRIPPER] != endPose.deg[GRIPPER]) drives.target(endPose, 1 << GRIPPER);
+      if (playIndex + 1 == lesson.count) break;
+      remaining -= step;
       ++playIndex;
-      plan(lesson.pose(playIndex), ALL_AXES, false);
+      plan(lesson.pose(playIndex), ARM_AXES, false);
     }
-    pathElapsed = min(pathDuration, pathElapsed + remaining);
     const float t = float(pathElapsed) / float(pathDuration);
     Pose p = fromPose;
     for (uint8_t i = 0; i < GRIPPER; ++i) p.deg[i] += t * (endPose.deg[i] - fromPose.deg[i]);
@@ -231,7 +239,7 @@ void finishPathIfReached() {
     Serial.print(F(" actual_ms=")); Serial.println(actualMs);
     return;
   }
-  plan(lesson.pose(playIndex), ALL_AXES, false);
+  plan(lesson.pose(playIndex), ARM_AXES, false);
 }
 
 void printPose(const Pose &p, bool keepGrip) {
@@ -414,7 +422,7 @@ void tick(uint32_t now) {
     const uint32_t elapsed = now - recordStart;
     if (elapsed >= 65535UL) finishRecord(now);
     else if (elapsed >= nextRecordMs) {
-      appendTeachFrame(elapsed, drives.latestPose());
+      appendTeachFrame(elapsed, drives.measured);
       // Держим исходную сетку времени. После задержки пишем только реальное измерение.
       nextRecordMs = elapsed - elapsed % SAMPLE_MS + SAMPLE_MS;
       if (lesson.count == MAX_FRAMES) finishRecord(now);
@@ -457,7 +465,8 @@ void serviceConsoleReport() {
     case 7: Serial.println(F("zero flat|up S1 S2 S3 S4   (each sign: 1 or -1; drives released)")); break;
     case 8: Serial.println(F("zero pose A B C [S1 S2 S3 S4]: absolute link pitches from horizontal (deg); saved signs optional")); break;
     case 9: Serial.println(F("fk: measured XYZ and deltas in mm; pos forces a reading")); break;
-    case 10: Serial.println(F("ik: preview here | preview/go last [0|90] | preview/go X Y Z [J5: 0=open, 90=closed]")); reportLine = 0; break;
+    case 10: Serial.println(F("ik: preview here | preview/go last [0|90] | preview/go X Y Z [J5: 0=open, 90=closed]")); break;
+    case 11: Serial.println(F("ik: grip off - disable D11 only; support the object first")); reportLine = 0; break;
   }
 }
 
@@ -655,10 +664,16 @@ void teachCommand(const char *cmd) {
     Serial.println(F("ERR stop first"));
   } else if (!strcmp(cmd, "play")) {
     if (lesson.count < 2) { Serial.println(F("ERR need at least two frames")); return; }
+    if (!drives.sample()) { feedbackError(); return; }
     if (!sensorReady()) return;
     playIndex = 0;
     playing = true;
-    plan(lesson.pose(0), ALL_AXES, false);
+    const Pose first = lesson.pose(0);
+    // Уже сомкнутый пассивный захват не дожимаем. Активное удержание не снимаем.
+    if ((drives.active & (1 << GRIPPER)) || first.deg[GRIPPER] != 90 ||
+        !drives.atTarget(GRIPPER, 90, REPLAY_CLOSED_TOLERANCE_DEG))
+      drives.target(first, 1 << GRIPPER);
+    plan(first, ARM_AXES, false);
     Serial.println(F("OK moving to first frame"));
   } else if (!strcmp(cmd, "save")) {
     Serial.println(lesson.save() ? F("OK saved EEPROM") : F("ERR save; need two frames and writable EEPROM"));
@@ -777,6 +792,11 @@ void command(char *line) {
       else manual(uint8_t(joint) - 1, value, !strcmp(cmd, "jog"));
     }
     else Serial.println(F("ERR joint 1..5 and angle in degrees"));
+  } else if (mode == IK && n == 2 && !strcmp(cmd, "grip") && !strcmp(v[1], "off")) {
+    // Убираем J5 и из текущего пути, иначе следующий такт снова включит D11.
+    pathMask &= ~(1U << GRIPPER);
+    drives.releaseJaw();
+    Serial.println(F("OK J5 D11=OFF"));
   } else if (n == 2 && !strcmp(cmd, "grip")) {
     if (!strcmp(v[1], "open")) commandGrip(0);
     else if (!strcmp(v[1], "close")) commandGrip(90);
@@ -830,7 +850,7 @@ void setup() {
   referenced = loadReference(reference);
   lesson.load();
   drives.sample();
-  Serial.println(F("Mega arm ready | modes-15 | JOY | ? checks serial; type help;"));
+  Serial.println(F("Mega arm ready | modes-19 | JOY | ? checks serial; type help;"));
   Serial.println(referenced ? F("Reference loaded") : F("FK/IK: set reference with zero pose, zero up or zero flat; see help"));
 }
 

@@ -25,6 +25,14 @@ sealed class AngleFile : IDisposable
 
     public AngleFile(string path) { this.path = path; }
 
+    public void Start()
+    {
+        writer = new StreamWriter(path, false, new UTF8Encoding(true));
+        Rows = 0;
+        writer.AutoFlush = true;
+        writer.WriteLine(Header);
+    }
+
     public bool Append(string line, int session)
     {
         string[] fields = line.Split(',');
@@ -40,12 +48,6 @@ sealed class AngleFile : IDisposable
             if (!double.TryParse(fields[i],
                 NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                 CultureInfo.InvariantCulture, out value) || double.IsNaN(value) || double.IsInfinity(value)) return false;
-        }
-        if (writer == null)
-        {
-            writer = new StreamWriter(path, Rows > 0, new UTF8Encoding(true));
-            writer.AutoFlush = true;
-            if (writer.BaseStream.Length <= Encoding.UTF8.GetPreamble().Length) writer.WriteLine(Header);
         }
         writer.WriteLine(session.ToString(CultureInfo.InvariantCulture) + "\t" + string.Join("\t", fields, 1, fields.Length - 1));
         Rows++;
@@ -95,6 +97,7 @@ sealed class Recorder : Form
         { "Y, мм", "Y, mm" },
         { "Z, мм", "Z, mm" },
         { "Губки", "Gripper" },
+        { "Снять сигнал J5", "Disable J5 signal" },
         { "Сохранить", "Keep position" },
         { "Открыть", "Open" },
         { "Закрыть", "Close" },
@@ -120,6 +123,8 @@ sealed class Recorder : Form
         { "Нет подключения", "Disconnected" },
         { "{0} отключён", "{0} disconnected" },
         { "{0} недоступен", "{0} unavailable" },
+        { "{0}: доступ запрещён. Закройте монитор порта и плоттер Arduino IDE, затем нажмите «Подключить».",
+          "{0}: access denied. Close the Arduino IDE Serial Monitor and Serial Plotter, then click Connect." },
         { "{0} подключён", "{0} connected" },
         { "Ошибка записи joint_angles.txt: ", "Could not write joint_angles.txt: " },
     };
@@ -368,6 +373,7 @@ sealed class Recorder : Form
             AddCommand(actions, "Проверить текущую", "preview here");
             AddButton(actions, "Проверить возврат в точку FK", delegate { Send("preview last" + jaws()); });
             AddButton(actions, "Вернуться в точку FK", delegate { Send("go last" + jaws()); });
+            AddCommand(actions, "Снять сигнал J5", "grip off");
         }
         ApplyLanguage(actions);
         RefreshCapture();
@@ -440,6 +446,12 @@ sealed class Recorder : Form
         RefreshCapture();
     }
 
+    void ReportCaptureError(Exception error)
+    {
+        EndCapture();
+        Note(Translate("Ошибка записи joint_angles.txt: ") + error.Message);
+    }
+
     void RefreshCapture()
     {
         fileToggle.Enabled = connected && SupportsCapture;
@@ -497,8 +509,12 @@ sealed class Recorder : Form
         logRequests.Clear();
         try { if (port.IsOpen) port.Close(); }
         catch (Exception closeError) { Note(closeError.Message); }
-        SetCaption(connection, error == null ? "{0} отключён" : "{0} недоступен", port.PortName);
-        if (error != null) Note(error.Message);
+        if (error is UnauthorizedAccessException) {
+            SetCaption(connection, "{0}: доступ запрещён. Закройте монитор порта и плоттер Arduino IDE, затем нажмите «Подключить».", port.PortName);
+        } else {
+            SetCaption(connection, error == null ? "{0} отключён" : "{0} недоступен", port.PortName);
+            if (error != null) Note(error.Message);
+        }
     }
 
     void Open()
@@ -544,8 +560,7 @@ sealed class Recorder : Form
             try {
                 if (file.Append(line, session)) RefreshCapture();
             } catch (Exception error) {
-                EndCapture();
-                Note(Translate("Ошибка записи joint_angles.txt: ") + error.Message);
+                ReportCaptureError(error);
             }
             return;
         }
@@ -560,9 +575,12 @@ sealed class Recorder : Form
             if (modeButtons.ContainsKey(next)) SetMode(next);
         } else if (line == "OK log on" && logRequests.Count != 0) {
             if (logRequests.Dequeue() == captureRequest && waiting) {
-                waiting = false;
-                capturing = true;
-                RefreshCapture();
+                try {
+                    file.Start();
+                    waiting = false;
+                    capturing = true;
+                    RefreshCapture();
+                } catch (Exception error) { ReportCaptureError(error); }
             }
         }
     }

@@ -1,19 +1,15 @@
 #pragma once
 
 #include "Kinematics.h"
+#include "MotionParameters.h"
 #include <Servo.h>
 
 namespace arm {
 constexpr float BASE_START_DEG = 160.0f;
 constexpr int BASE_START_RAW = 1800;
-constexpr uint16_t CONTROL_MS = 20;
 constexpr uint16_t MOTION_TIMEOUT_MS = 1800;
-constexpr int16_t JAW_OPEN_US = 500, JAW_CLOSED_US = 2500;
-// Максимальный темп задания, градусы/с. Для J1 он также ограничивает частоту STEP.
-constexpr float SERVO_SPEED_DEG_S = 60.0f;
-constexpr float NEMA17_SPEED_DEG_S = 54.0f;
-static_assert(SERVO_SPEED_DEG_S > 0 && NEMA17_SPEED_DEG_S > 0, "Positive drive speeds required");
-inline float axisSpeed(uint8_t axis) { return axis == 0 ? NEMA17_SPEED_DEG_S : SERVO_SPEED_DEG_S; }
+// Два направления J5. Меняем ширину импульса сразу при смене команды.
+constexpr int16_t JAW_OPEN_US = 600, JAW_CLOSED_US = 2400;
 constexpr uint8_t SHOULDER = 1;  // J2 в массивах с индексами 0..4.
 inline float positionTolerance(uint8_t axis) { return axis == 0 ? 0.5f : 1.5f; }
 class Drives {
@@ -34,8 +30,9 @@ public:
   bool outputsEngaged();
   void pauseBase();
   void releaseBase();
-  void setEndpoint(const Pose &end, uint8_t mask, uint8_t descendingTeachAxes = 0);
+  void setEndpoint(const Pose &end, uint8_t mask, uint8_t descendingTeachAxes = 0, bool playback = false);
   void target(const Pose &next, uint8_t mask);
+  void releaseJaw();
   void pulse();                     // Частый вызов из loop для TB6600.
   bool regulate(uint32_t now, bool basePaused = false);
   bool near(const Pose &other, uint8_t mask, float tolerance) const;
@@ -70,6 +67,7 @@ private:
   Servo servo[4];
   int16_t lastJawPulseUs = -1;
   uint8_t teachDescentMask = 0;
+  bool replaying = false;
   float elbowEndpoint = 0;
   bool elbowAtEndpoint = false;
   uint8_t elbowDriveFrames = 0;

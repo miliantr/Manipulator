@@ -8,6 +8,7 @@ namespace {
 constexpr uint8_t STEP_PIN = 2, DIR_PIN = 3, ENABLE_PIN = 4;
 // В четырёх строках калибровки порядок всегда J2, J3, J4, J5. Основание J1 читает AS5600.
 constexpr uint8_t ADC_PIN[] = {A1, A2, A3, A4}, PWM_PIN[] = {8, 9, 10, 11};
+constexpr uint8_t POT_MEDIAN_SAMPLES = 9;
 // Значения raw из diag на двух физических концах хода. На J5 это открытые и закрытые губки.
 constexpr int ADC_ZERO[] = {215, 215, 215, 580}, ADC_NINETY[] = {760, 800, 820, 300};
 // Импульсы в мкс задают направление хода. Столбцы увеличивают угол, дают нейтраль или уменьшают угол.
@@ -25,11 +26,11 @@ bool nearElbowLimit(float angle) {
 }
 
 // Измеренная зона покоя J2 — 1410..1560 мкс. Мягкий ход остаётся за её краем.
-int shoulderPulse(int8_t dir, float angle, bool returning) {
+int shoulderPulse(int8_t dir, float angle, bool returning, float trackingRoom) {
   const float gentle = dir > 0 ? 1380.0f : 1590.0f;
   const float full = PWM_US[SHOULDER-1][1-dir];
   const float room = dir > 0 ? upper(SHOULDER) - angle : angle - lower(SHOULDER);
-  const float fraction = returning ? 0 : constrain(room / APPROACH_DEG, 0.0f, 1.0f);
+  const float fraction = returning ? 0 : constrain(fminf(room, trackingRoom) / APPROACH_DEG, 0.0f, 1.0f);
   return static_cast<int>(lroundf(gentle + fraction * (full - gentle)));
 }
 
@@ -91,14 +92,14 @@ Drives::Reading Drives::readAxis(uint8_t i) {
   }
   const uint8_t k = i - 1;
   analogRead(ADC_PIN[k]);  // Первый отсчёт после переключения мультиплексора.
-  uint16_t values[5];
-  for (uint8_t n = 0; n < 5; ++n) {
+  uint16_t values[POT_MEDIAN_SAMPLES];
+  for (uint8_t n = 0; n < POT_MEDIAN_SAMPLES; ++n) {
     const uint16_t value = analogRead(ADC_PIN[k]);
     uint8_t j = n;
     while (j && values[j-1] > value) { values[j] = values[j-1]; --j; }
     values[j] = value;
   }
-  const float raw = values[2];  // Медиана пяти отсчётов АЦП в текущем цикле.
+  const float raw = values[POT_MEDIAN_SAMPLES / 2];  // Медиана отсчётов АЦП в текущем цикле.
   if (raw <= 1 || raw >= 1022) return {raw, NAN, ADC_RAIL};
   const float angle = (raw - float(ADC_ZERO[k])) * 90.0f / float(ADC_NINETY[k] - ADC_ZERO[k]);
   if (i == GRIPPER && angle < lower(i))
@@ -154,7 +155,7 @@ bool Drives::sample() {
 
 Pose Drives::latestPose() const {
   Pose out;
-  // Для потенциометров это уже медиана пяти чтений АЦП текущего цикла.
+  // Для потенциометров это уже медиана чтений АЦП текущего цикла.
   for (uint8_t i = 0; i < AXES; ++i) out.deg[i] = readings[i].angle;
   return out;
 }
@@ -275,6 +276,7 @@ void Drives::stopOnFault(uint8_t failedJoint) {
 }
 
 void Drives::stopOutputs(bool keepLoadAxes) {
+  replaying = false;
   teachDescentMask = 0;
   shoulderReturn = false;
   shoulderTrim = 0;
@@ -283,7 +285,8 @@ void Drives::stopOutputs(bool keepLoadAxes) {
   elbowDriveFrames = 0;
   active = 0;
   stopBaseSteps();
-  for (uint8_t k = 0; k < 4; ++k) {
+  releaseJaw();
+  for (uint8_t k = 0; k < GRIPPER - 1; ++k) {
     if (servo[k].attached()) {
       if (keepLoadAxes && (k == SHOULDER-1 || k == ELBOW-1)) servo[k].writeMicroseconds(PWM_US[k][1]);
       else { servo[k].detach(); digitalWrite(PWM_PIN[k], LOW); }
@@ -294,11 +297,21 @@ void Drives::stopOutputs(bool keepLoadAxes) {
   faultHold = 0;
 }
 
-void Drives::setEndpoint(const Pose &end, uint8_t mask, uint8_t descendingTeachAxes) {
+void Drives::setEndpoint(const Pose &end, uint8_t mask, uint8_t descendingTeachAxes, bool playback) {
+  replaying = playback;
   teachDescentMask = descendingTeachAxes & mask;
   if (!(mask & (1 << ELBOW))) return;
   elbowEndpoint = end.deg[ELBOW];
   if ((teachDescentMask & (1 << ELBOW)) || !nearElbowLimit(elbowEndpoint)) elbowAtEndpoint = false;
+}
+
+void Drives::releaseJaw() {
+  constexpr uint8_t k = GRIPPER - 1;
+  if (servo[k].attached()) {
+    servo[k].detach();
+    digitalWrite(PWM_PIN[k], LOW);
+  }
+  active &= ~(1U << GRIPPER);
 }
 
 void Drives::target(const Pose &next, uint8_t mask) {
@@ -313,8 +326,10 @@ void Drives::target(const Pose &next, uint8_t mask) {
       const int16_t pulseUs = wanted.deg[i] == 90 ? JAW_CLOSED_US : JAW_OPEN_US;
       Servo &jaws = servo[i-1];
       if (!jaws.attached() || pulseUs != lastJawPulseUs) {
-        if (!jaws.attached()) jaws.attach(PWM_PIN[i-1], JAW_OPEN_US, JAW_CLOSED_US);
+        // Записываем новое направление до подключения D11, чтобы первый импульс
+        // после отключения не повторил предыдущую команду.
         jaws.writeMicroseconds(pulseUs);
+        if (!jaws.attached()) jaws.attach(PWM_PIN[i-1], JAW_OPEN_US, JAW_CLOSED_US);
         lastJawPulseUs = pulseUs;
         watch[i].direction = 0;
       }
@@ -378,12 +393,15 @@ bool Drives::reached(const Pose &goal, uint8_t mask) const {
 bool Drives::motionResponding(uint8_t i, int8_t dir, float at, uint32_t now) {
   Watch &w = watch[i];
   const float progress = float(dir) * (at - w.angle);
-  if (!dir || w.direction != dir || progress >= 0.45f) {
-    w = {dir, at, now};
+  // На реверсе медиана может ещё описывать движение до включения новой команды.
+  const float fresh = replaying && i == SHOULDER ? readings[i].angle : at;
+  const float freshProgress = float(dir) * (fresh - w.angle);
+  if (!dir || w.direction != dir || fminf(progress, freshProgress) >= 0.45f) {
+    w = {dir, dir > 0 ? fminf(at, fresh) : fmaxf(at, fresh), now};
     return true;
   }
   const bool inUpperMargin = i && dir < 0 && w.angle >= upper(i) - positionTolerance(i) && at > upper(i);
-  if (now - w.since >= MOTION_TIMEOUT_MS || (!inUpperMargin && progress < -3.0f)) {
+  if (now - w.since >= MOTION_TIMEOUT_MS || (!inUpperMargin && fmaxf(progress, freshProgress) < -3.0f)) {
     Serial.print(F("WATCH J")); Serial.print(i+1);
     Serial.print(now - w.since >= MOTION_TIMEOUT_MS ? F(" stalled") : F(" wrong direction"));
     Serial.print(F(" delta_deg=")); Serial.print(at - w.angle, 1);
@@ -455,8 +473,15 @@ bool Drives::driveAxis(uint8_t i, float goal, uint32_t now, bool gentle) {
     if (elbowDriveFrames >= frames) { dir = 0; elbowDriveFrames = 0; }
     else ++elbowDriveFrames;
   } else if (i == ELBOW) elbowDriveFrames = 0;
-  int pulse = i == SHOULDER && dir ? shoulderPulse(dir, at, gentle || trimShoulderHere)
-                                              : PWM_US[i-1][1-dir];
+  int pulse = PWM_US[i-1][1-dir];
+  if (i == SHOULDER && dir) {
+    float trackingRoom = APPROACH_DEG;
+    if (replaying) {
+      // Минимум четверть диапазона коррекции, чтобы плечо завершало спуск под нагрузкой.
+      trackingRoom = fmaxf(APPROACH_DEG * 0.25f, fminf(fabsf(error), fabsf(goal - fresh)));
+    }
+    pulse = shoulderPulse(dir, at, gentle || trimShoulderHere, trackingRoom);
+  }
   servo[i-1].writeMicroseconds(pulse);
   return true;
 }
