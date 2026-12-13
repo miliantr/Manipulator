@@ -1,52 +1,8 @@
 /*
- * Дипломный манипулятор — Arduino Mega 2560. Откройте main.ino вместе
- * с остальными файлами этой папки. Монитор порта: 115200, «Новая строка».
- * Руководство по редактированию, таблица пинов и порядок проверки находятся рядом в README.md.
- *
- * mode joy   — goto J угол, jog J приращение, grip open / grip close.
- * mode teach — record, вести рукой, stop, play. save сохраняет в EEPROM.
- * mode fk    — при движении выводятся X/Y/Z и dX/dY/dZ, мм. Можно вести
- *              рукой со свободными приводами или использовать goto/jog.
- * mode ik    — preview/go X Y Z [0|90]; preview/go last [0|90] возвращает к позе из FK.
- *              grip off снимает сигнал с J5. Сначала установите предмет на опору.
- * start — одновременный возврат J1 к 160°, J2..J4 к 90° и закрытие захвата.
- * После 200 мс в допуске start освобождает приводы. При завершении play
- * основание J1 освобождается, а J2..J4 продолжают удерживать конечную позу.
- * При сбое связи с AS5600 во время start основание останавливается, а оси
- * с исправной обратной связью удерживают позу, пока контроллер повторяет чтение.
- * Ноль J1 берётся из zero up/flat. Его также можно задать отдельно:
- * stop, повернуть основание вдоль +X, zero base. Ноль сохраняется в EEPROM.
- * pos выводит углы; diag — исходные показания и состояние каждой оси
- * даже при ошибке другого датчика. stop освобождает все приводы.
- * J1 — основание (75..250°); J2/J3/J4/J5 — плечо, локоть, кисть и губки
- * (0..90° по датчикам). Пример: goto 2 70 задаёт плечу 70°, jog 2 -5 уменьшает задание
- * на 5°. Для новых XYZ прошивка подбирает J1–J4, четвёртое число управляет губками.
- * SERVO_SPEED_DEG_S и NEMA17_SPEED_DEG_S в Drives.h задают темп в градусах в секунду.
- * Показания J2..J5 между 90° и 100° допустимы. В diag это UPPER_MARGIN.
- * При подтверждённом превышении активное плечо мягко возвращается к 90°.
- * Начиная со 100° траектория отменяется. Плечо и предплечье удерживают свой
- * угол, если были активны и их обратная связь исправна. На отказавшем J2
- * или J3 остаётся нейтраль. diag показывает состояние D8 и D9.
- * Губки: 0° открыты, 90° закрыты. Перед stop, сменой режима или началом записи
- * установите механическую опору под руку: эти команды освобождают приводы.
- * Запись: до 220 поз с интервалом 200 мс (около 44 с). Команда save пишет
- * в область траекторий EEPROM с адреса 512; там могла остаться запись старого
- * скетча. При загрузке совместимой старой записи шкала захвата пересчитывается.
- *
- * Для привязки FK/IK в удобной согнутой позе: установить опору, ввести stop,
- * измерить наклоны плеча A, предплечья B и линии от кисти к центру захвата C
- * от горизонта в плоскости сгиба. Вперёд = 0°, вверх = +90°, вниз = -90°.
- * Ввести zero pose A B C S1 S2 S3 S4. Если знаки уже сохранены, хватит
- * zero pose A B C. Сохраняется заданный ноль основания; при первой привязке
- * текущее направление основания принимается за +X.
- * Для привязки по прямой позе: сначала stop. Установить выпрямленную руку вдоль +X
- * и послать zero flat S1 S2 S3 S4. Для прямой вертикальной позы использовать
- * zero up S1 S2 S3 S4, развернув плоскость сгиба в сторону выбранной +X.
- * Каждый S равен 1, если показание своей оси растёт при положительном
- * вращении, иначе -1. Для J1 это поворот от +X к +Y (против часовой стрелки
- * сверху), для J2..J4 — подъём относительно предыдущего звена. Сверить
- * знаки через pos. Привязка сохраняется автоматически. В верхней позе
- * TCP = (0, 0, 330) мм; раскрытие губок не изменяет TCP модели.
+ * Манипулятор на Arduino Mega 2560. Последовательный порт 115200 бод.
+ * Команды, калибровка и распиновка описаны в README.md. Параметры движения
+ * находятся в MotionParameters.h, импульсы приводов и шкалы АЦП в Drives.cpp.
+ * Перед stop, сменой режима или записью рукой установите механическую опору.
  */
 #include <Arduino.h>
 #include <ctype.h>
@@ -117,97 +73,107 @@ bool gripEndpoint(float angle) { return angle == 0 || angle == 90; }
 
 void plan(const Pose &end, uint8_t mask, bool independentLift) {
   // Между кадрами продолжаем записанную кривую. Измеренная поза нужна для подхода к первому кадру.
-  fromPose = playing && playIndex > 0 ? lesson.pose(playIndex - 1) : drives.measured;
+  const bool recordedSegment = playing && playIndex > 0;
+  fromPose = recordedSegment ? lesson.pose(playIndex - 1) : drives.measured;
   endPose = end;
   pathMask = mask;
   pathElapsed = 0;
   shoulderDuration = 0;
-  const bool recordedSegment = playing && playIndex > 0;
   // Отметки времени задают ритм записи. Ограничения скорости могут только удлинить сегмент.
   pathDuration = recordedSegment ? lesson.time(playIndex) - lesson.time(playIndex-1) : CONTROL_MS;
-  uint8_t descendingTeachAxes = 0;
-  for (uint8_t i = 0; i < AXES; ++i) {
+  uint8_t descendingAxes = 0;
+  // Состояние J5 дискретное. В TEACH его переключает событие на границе кадра.
+  if (mask & (1 << GRIPPER)) fromPose.deg[GRIPPER] = end.deg[GRIPPER];
+  for (uint8_t i = 0; i < GRIPPER; ++i) {
     if (!(mask & (1 << i))) continue;
-    // Повторная ручная команда продолжает предыдущую уставку, в том числе для удерживаемых осей.
-    if ((independentLift || mode == IK) && (drives.active & (1 << i))) fromPose.deg[i] = drives.wanted.deg[i];
-    // При ручной команде губки получают конечную цель сразу.
-    if (i == GRIPPER && !recordedSegment && gripEndpoint(end.deg[i])) fromPose.deg[i] = end.deg[i];
-    if (i == GRIPPER) continue; // Binary jaw events have no interpolated travel time.
+    // При реверсе не едем назад к старой уставке. Фактическая поза может
+    // уже лежать на новом отрезке. Для удерживаемой оси его границы совпадают.
+    if (!playing && (drives.active & (1 << i))) {
+      const float previous = drives.wanted.deg[i], goal = end.deg[i];
+      fromPose.deg[i] = constrain(drives.measured.deg[i], fminf(previous, goal), fmaxf(previous, goal));
+    }
+    fromPose.deg[i] = controlAngle(fromPose.deg[i]);
     const float delta = end.deg[i] - fromPose.deg[i];
-    if (playing && end.deg[i] < upper(i)) {
+    if (end.deg[i] < upper(i)) {
       // Записанная остановка может начаться раньше, чем привод завершит спуск.
-      const bool finishingDescent = delta == 0 && drives.measured.deg[i] - end.deg[i] > positionTolerance(i);
-      if (delta < 0 || finishingDescent) descendingTeachAxes |= 1 << i;
+      const bool finishingDescent = playing && delta == 0 && drives.measured.deg[i] - end.deg[i] > positionTolerance(i);
+      if (delta < 0 || finishingDescent) descendingAxes |= 1 << i;
     }
     const uint32_t travel = axisTravelMs(i, delta);
     // В ручном режиме плечо может закончить подъём раньше остальных осей.
     // Для IK и воспроизведения все оси проходят сегмент синхронно.
-    if (independentLift && liftingShoulder(i, delta)) shoulderDuration = max(uint32_t(20), travel);
+    if (independentLift && liftingShoulder(i, delta)) shoulderDuration = max(uint32_t(CONTROL_MS), travel);
     pathDuration = max(pathDuration, travel);
   }
-  drives.setEndpoint(end, mask, descendingTeachAxes, playing);
+  drives.setEndpoint(end, mask, descendingAxes, playing);
   drives.target(fromPose, mask);
 }
 
 void advanceStart(uint32_t dt) {
   Pose next = drives.wanted;
   bool allAtStart = !drives.returningShoulder();
-  next.deg[GRIPPER] = endPose.deg[GRIPPER];
+  const float seconds = min(dt, uint32_t(MAX_ADVANCE_MS)) * 0.001f;
   if (dt > 2UL * CONTROL_MS) startStableSamples = 0;
   for (uint8_t i = 0; i < GRIPPER; ++i) {
-    const float step = axisSpeed(i) * float(min(dt, uint32_t(50))) * 0.001f;
-    const float goal = endPose.deg[i], actual = drives.measured.deg[i];
+    const float step = axisSpeed(i) * seconds;
+    const float goal = endPose.deg[i], actual = controlAngle(drives.measured.deg[i]);
     if (drives.atTarget(i, goal, positionTolerance(i))) {
       next.deg[i] = goal;
       continue;
     }
     allAtStart = false;
     // Отставание по обратной связи ограничивает продвижение только этой оси.
-    if (fabsf(next.deg[i] - actual) > 3.0f) continue;
+    if (fabsf(next.deg[i] - actual) > FOLLOW_DEG) continue;
     const float remaining = goal - next.deg[i];
     next.deg[i] += constrain(remaining, -step, step);
   }
-  drives.target(next, ALL_AXES);
+  drives.target(next, ARM_AXES);
   startStableSamples = allAtStart ? startStableSamples + 1 : 0;
+}
+
+// Переносим остаток такта через границу кадра без накопления ошибки времени.
+void advanceSegmentTime(uint32_t remaining, bool recordedSegment) {
+  while (remaining && pathElapsed < pathDuration) {
+    const uint32_t step = min(remaining, pathDuration - pathElapsed);
+    pathElapsed += step;
+    if (!recordedSegment || pathElapsed < pathDuration) return;
+    if (fromPose.deg[GRIPPER] != endPose.deg[GRIPPER])
+      drives.target(endPose, 1 << GRIPPER);
+    if (playIndex + 1 == lesson.count) return;
+    remaining -= step;
+    ++playIndex;
+    plan(lesson.pose(playIndex), ARM_AXES, false);
+  }
 }
 
 void advancePath(uint32_t dt) {
   if (!pathMask) return;
-  const bool followingRecording = playing && playIndex > 0;
-  // Открытие и закрытие не должны останавливать интерполяцию J1–J4.
+  const bool recordedSegment = playing && playIndex > 0;
   const uint8_t followMask = pathMask & ARM_AXES;
-  const bool advance = playing ? drives.canAdvancePlayback(endPose, followMask, followingRecording ? 4.0f : 3.0f)
-                               : drives.near(drives.wanted, followMask, 3.0f);
-  if (advance) {
-    uint32_t remaining = min(dt, uint32_t(50));
-    // Переносим остаток такта через границу кадра. На промежуточных кадрах
-    // достаточно следования с допуском, первый и последний требуют подтверждения.
-    for (;;) {
-      const uint32_t step = min(remaining, pathDuration - pathElapsed);
-      pathElapsed += step;
-      if (!followingRecording || pathElapsed < pathDuration) break;
-      // Событие губок исполняется на границе кадра, в том числе последнего.
-      if (step && fromPose.deg[GRIPPER] != endPose.deg[GRIPPER]) drives.target(endPose, 1 << GRIPPER);
-      if (playIndex + 1 == lesson.count) break;
-      remaining -= step;
-      ++playIndex;
-      plan(lesson.pose(playIndex), ARM_AXES, false);
-    }
+  const float window = recordedSegment ? PLAYBACK_FOLLOW_DEG : FOLLOW_DEG;
+  const bool ready = playing ? drives.canAdvancePlayback(endPose, followMask, window)
+                             : drives.near(drives.wanted, followMask, window);
+  if (!ready) return;
+
+  advanceSegmentTime(min(dt, uint32_t(MAX_ADVANCE_MS)), recordedSegment);
+  Pose next = endPose;
+  if (pathElapsed < pathDuration) {
     const float t = float(pathElapsed) / float(pathDuration);
-    Pose p = fromPose;
-    for (uint8_t i = 0; i < GRIPPER; ++i) p.deg[i] += t * (endPose.deg[i] - fromPose.deg[i]);
-    if (pathElapsed == pathDuration) p.deg[GRIPPER] = endPose.deg[GRIPPER];
+    for (uint8_t i = 0; i < GRIPPER; ++i) {
+      const float delta = endPose.deg[i] - fromPose.deg[i];
+      next.deg[i] = fromPose.deg[i] + t * delta;
+    }
     if (shoulderDuration && shoulderDuration < pathDuration) {
-      const float liftT = float(min(pathElapsed, shoulderDuration)) / float(shoulderDuration);
-      p.deg[SHOULDER] = fromPose.deg[SHOULDER] + liftT * (endPose.deg[SHOULDER] - fromPose.deg[SHOULDER]);
+      const float lift = float(min(pathElapsed, shoulderDuration)) / float(shoulderDuration);
+      next.deg[SHOULDER] = fromPose.deg[SHOULDER] + lift * (endPose.deg[SHOULDER] - fromPose.deg[SHOULDER]);
     }
-    // When the loaded shoulder leads a descending segment, do not drive it back
-    // to an interpolation point it has already passed. Keep the recorded endpoint.
-    if (followingRecording && endPose.deg[SHOULDER] < fromPose.deg[SHOULDER]) {
-      p.deg[SHOULDER] = constrain(drives.measured.deg[SHOULDER], endPose.deg[SHOULDER], p.deg[SHOULDER]);
+    // При спуске под нагрузкой плечо может опередить запись. Не возвращаем его
+    // к уже пройденной точке, но сохраняем нижнюю границу текущего сегмента.
+    if (recordedSegment && endPose.deg[SHOULDER] < fromPose.deg[SHOULDER]) {
+      next.deg[SHOULDER] = constrain(drives.measured.deg[SHOULDER], endPose.deg[SHOULDER], next.deg[SHOULDER]);
     }
-    drives.target(p, pathMask);
   }
+  drives.target(next, pathMask);
 }
 
 void finishPathIfReached() {
@@ -222,7 +188,7 @@ void finishPathIfReached() {
   }
   pathMask = 0;  // Сегмент завершён. Регулятор продолжит удержание по drives.active.
   if (!playing) {
-    drives.releaseBase();
+    drives.holdEndpoint();
     Serial.println(F("OK reached"));
     return;
   }
@@ -232,8 +198,7 @@ void finishPathIfReached() {
   }
   if (++playIndex == lesson.count) {
     playing = false;
-    drives.releaseBase();
-    drives.setEndpoint(endPose, ALL_AXES);  // Вернуть обычное удержание конечной позы.
+    drives.holdEndpoint();
     const uint32_t actualMs = millis() - replayStartedMs;
     Serial.print(F("OK playback complete recorded_ms=")); Serial.print(lesson.time(lesson.count-1));
     Serial.print(F(" actual_ms=")); Serial.println(actualMs);
@@ -325,6 +290,7 @@ bool frameReady() {
 }
 
 bool logging = false;
+bool experiment = false;
 uint32_t lastLogMs = 0;
 constexpr uint16_t LOG_INTERVAL_MS = 100;
 
@@ -336,20 +302,47 @@ void logField(float value) {
   if (isfinite(value)) Serial.print(value, 2);
 }
 
-void logSample(uint32_t now) {
-  if (!logging || (mode != TEACH && mode != IK) || now - lastLogMs < LOG_INTERVAL_MS) return;
-  lastLogMs = now;
-  Serial.print(F("DATA,"));
-  Serial.print(static_cast<unsigned long>(now));
-  Serial.print(mode == TEACH ? F(",teach,") : F(",ik,"));
+void logPhase() {
   if (waitingForBase) Serial.print(F("paused"));
+  else if (experiment && drives.checkingBase()) Serial.print(F("guard"));
   else if (movingToStart) Serial.print(F("start"));
   else if (recording) Serial.print(F("record"));
   else if (playing) Serial.print(playIndex ? F("play") : F("first_frame"));
   else if (pathMask) Serial.print(F("move"));
   else Serial.print(F("idle"));
+}
+
+// Отдельный поток для опытов. Сохраняем уставки в такте, когда они выданы.
+// Координаты считает ПК с этой же привязкой FK, без длинной строки XYZ на каждом такте.
+void beginExperiment() {
+  if (!frameReady()) return;
+  logging = false;
+  experiment = true;
+  Serial.println(F("OK log exp"));
+  Serial.print(F("REF"));
+  for (uint8_t i=0; i<4; ++i) { Serial.print(','); Serial.print(reference.sensor[i], 5); }
+  for (uint8_t i=0; i<4; ++i) { Serial.print(','); Serial.print(int(reference.direction[i])); }
+  Serial.print(','); Serial.println(int(reference.upright));
+}
+
+void logSample(uint32_t now) {
+  if (!experiment && (!logging || (mode != TEACH && mode != IK) || now - lastLogMs < LOG_INTERVAL_MS)) return;
+  lastLogMs = now;
+  Serial.print(experiment ? F("EXP,") : F("DATA,"));
+  Serial.print(static_cast<unsigned long>(now));
+  if (mode == TEACH) Serial.print(F(",teach,"));
+  else if (mode == IK) Serial.print(F(",ik,"));
+  else Serial.print(mode == FK ? F(",fk,") : F(",joy,"));
+  logPhase();
+  if (experiment) { Serial.print(','); Serial.print(int(drives.active)); }
   for (uint8_t i = 0; i < AXES; ++i)
     logField(drives.firstInvalid(1U << i) ? NAN : drives.measured.deg[i]);
+  if (experiment) {
+    for (uint8_t i = 0; i < AXES; ++i)
+      logField((drives.active & (1U << i)) ? drives.wanted.deg[i] : NAN);
+    Serial.println();
+    return;
+  }
   Tool points[AXES];
   const bool haveXYZ = referenced && !drives.firstInvalid(ARM_AXES);
   if (haveXYZ) linkPositions(drives.measured, reference, points);
@@ -373,8 +366,10 @@ void tick(uint32_t now) {
     return;
   }
   const bool teaching = recording || playing;
-  const bool baseRetry = teaching ? drives.badAxis == 1 && !drives.firstInvalid((ALL_AXES & ~1))
-                                  : drives.active && drives.onlyBaseBusError() && !drives.firstInvalid(ALL_AXES & ~1);
+  const bool holdingPose = !teaching && !pathMask && !(drives.active & 1);
+  const bool baseRetry = drives.badAxis == 1 && !drives.checkingBase() &&
+                         (teaching || (drives.active && drives.onlyBaseBusError()))
+                         && !drives.firstInvalid(ALL_AXES & ~1U);
   if (!valid && baseRetry) {
     if (!waitingForBase) {
       drives.pauseBase();
@@ -382,7 +377,8 @@ void tick(uint32_t now) {
       baseWaitSince = now;
       startStableSamples = 0;
       haveReport = false;
-      Serial.println(teaching ? F("WAIT J1 feedback; teach paused") : F("WAIT J1 I2C; motion paused"));
+      if (holdingPose) Serial.println(F("WAIT J1 I2C; maintaining pose"));
+      else Serial.println(teaching ? F("WAIT J1 feedback; teach paused") : F("WAIT J1 I2C; motion paused"));
     }
     baseGoodSamples = 0;
   }
@@ -396,12 +392,15 @@ void tick(uint32_t now) {
       return;
     }
     if (!valid || ++baseGoodSamples < 2) {
-      regulateMotion(now, true);
+      // Когда J1 уже отпущен и траектория завершена, сохраняем уставки и пороги
+      // исправных J2–J4. Пауза по текущему положению нужна только на ходу.
+      regulateMotion(now, !holdingPose);
       return;
     }
     waitingForBase = false;
     dt = 0;
-    Serial.println(teaching ? F("OK J1 restored; resuming teach") : F("OK J1 I2C restored; resuming motion"));
+    if (holdingPose) Serial.println(F("OK J1 I2C restored"));
+    else Serial.println(teaching ? F("OK J1 restored; resuming teach") : F("OK J1 I2C restored; resuming motion"));
   }
   if (!valid) {
     if (drives.active || recording || (mode == FK && !reportedInvalid)) {
@@ -417,6 +416,12 @@ void tick(uint32_t now) {
     return;
   }
   reportedInvalid = false;
+  // Пока J1 проверяет откат, остальные оси удерживают текущие задания.
+  if (drives.checkingBase()) {
+    startStableSamples = 0;
+    regulateMotion(now, false);
+    return;
+  }
   if (!wasReturning && drives.returningShoulder()) Serial.println(F("J2 returning below 90 deg"));
   if (recording) {
     const uint32_t elapsed = now - recordStart;
@@ -442,6 +447,10 @@ void tick(uint32_t now) {
 uint8_t reportLine = 0;
 bool reportingHelp = false;
 
+void printBaseRange() {
+  Serial.print(BASE_MIN_DEG); Serial.print(F("..")); Serial.print(BASE_MAX_DEG);
+}
+
 void serviceConsoleReport() {
   if (!reportLine) return;
   if (reportingHelp && mode == TEACH) {
@@ -456,10 +465,12 @@ void serviceConsoleReport() {
     return;
   }
   switch (reportLine++) {
-    case 1: Serial.println(F("mode joy|teach|fk|ik   pos   diag   stop   help   log on/off")); break;
+    case 1: Serial.println(F("mode joy|teach|fk|ik   pos   diag   stop   help   log on/off/exp")); break;
     case 2: Serial.println(F("start: J1=160 (raw 1800), J2..J4=90, J5=90 (closed); zero base saves current J1 as yaw 0")); break;
-    case 3: Serial.println(F("J1 base 75..250; J2 shoulder, J3 elbow, J4 wrist, J5 jaws 0..90 deg")); break;
-    case 4: Serial.println(F("J2..J5 feedback above 90: UPPER_MARGIN; at 100: OUT_OF_RANGE. stop or mode change releases drives.")); break;
+    case 3:
+      Serial.print(F("J1 base ")); printBaseRange();
+      Serial.println(F("; J2 shoulder, J3 elbow, J4 wrist, J5 jaws 0..90 deg")); break;
+    case 4: Serial.println(F("J2..J5 feedback [-10,0) LOWER_MARGIN, (90,100) UPPER_MARGIN, outside [-10,100) OUT_OF_RANGE. stop or mode change releases drives.")); break;
     case 5: Serial.println(F("joy/fk: goto J angle | jog J delta; all modes: grip open | grip close; diag shows D11")); break;
     case 6: Serial.println(F("teach: record | stop | play (J1 released at end) | save (EEPROM) | load")); break;
     case 7: Serial.println(F("zero flat|up S1 S2 S3 S4   (each sign: 1 or -1; drives released)")); break;
@@ -498,6 +509,7 @@ void selectMode(const char *name) {
     haveReport = false;
     reportedInvalid = false;
   }
+  experiment = false;
   logging = (next == TEACH || next == IK);
   if (logging) lastLogMs = millis() - LOG_INTERVAL_MS;
   Serial.print(F("OK mode ")); Serial.println(name);
@@ -560,7 +572,7 @@ void setBaseZero() {
   drives.sample();
   const float angle = drives.baseAngle();
   if (!inRange(0, angle)) {
-    Serial.println(F("ERR base zero needs valid AS5600 angle in 75..250 deg"));
+    Serial.print(F("ERR base zero needs valid AS5600 angle in ")); printBaseRange(); Serial.println(F(" deg"));
     drives.printFeedback(1);
     return;
   }
@@ -590,10 +602,6 @@ void goToStart() {
   startStableSamples = 0;
   pathMask = ALL_AXES;
   Pose initial = drives.measured;
-  for (uint8_t i = 0; i < AXES; ++i) {
-    const float delta = endPose.deg[i] - initial.deg[i], dead = positionTolerance(i);
-    initial.deg[i] += constrain(delta, -dead, dead);
-  }
   initial.deg[GRIPPER] = endPose.deg[GRIPPER];
   drives.setEndpoint(endPose, ALL_AXES);
   drives.target(initial, ALL_AXES);
@@ -606,15 +614,19 @@ void manual(uint8_t axis, float value, bool relative) {
   Pose next = drives.measured;
   for (uint8_t i = 0; i < AXES; ++i)
     if (drives.active & (1 << i)) next.deg[i] = (pathMask & (1 << i)) ? endPose.deg[i] : drives.wanted.deg[i];
-  if (relative) value += next.deg[axis];
-  if (axis == GRIPPER && !gripEndpoint(value)) { Serial.println(F("ERR J5: 0 open or 90 closed")); return; }
-  if (!inRange(axis, value)) { Serial.println(F("ERR joint limit")); return; }
+  if (relative) value += controlAngle(next.deg[axis]);
+  if (!inRange(axis, value)) {
+    if (axis == 0) {
+      Serial.print(F("ERR joint limit J1 ")); printBaseRange(); Serial.println(F(" deg (cables)"));
+    } else Serial.println(F("ERR joint limit"));
+    return;
+  }
   next.deg[axis] = value;
-  plan(next, drives.active | (1 << axis), mode != IK);
+  plan(next, drives.active | (1 << axis), true);
   Serial.print(F("OK target")); printPose(next, false);
 }
 
-void commandGrip(int requested) {
+void commandGrip(float requested) {
   if (playing || movingToStart || (mode == TEACH && pathMask)) { Serial.println(F("BUSY motion; stop first")); return; }
   Pose pose;
   if (!drives.capturePose(pose)) { feedbackError(); return; }
@@ -662,6 +674,8 @@ void teachCommand(const char *cmd) {
     Serial.println(F("OK recording; guide arm by hand; grip open / grip close"));
   } else if (recording || playing || (drives.outputsEngaged() && (!strcmp(cmd, "save") || !strcmp(cmd, "load")))) {
     Serial.println(F("ERR stop first"));
+  } else if ((!strcmp(cmd, "play") || !strcmp(cmd, "save")) && !lesson.baseInRange()) {
+    Serial.print(F("ERR recording outside J1 ")); printBaseRange(); Serial.println(F(" deg; record again"));
   } else if (!strcmp(cmd, "play")) {
     if (lesson.count < 2) { Serial.println(F("ERR need at least two frames")); return; }
     if (!drives.sample()) { feedbackError(); return; }
@@ -678,7 +692,10 @@ void teachCommand(const char *cmd) {
   } else if (!strcmp(cmd, "save")) {
     Serial.println(lesson.save() ? F("OK saved EEPROM") : F("ERR save; need two frames and writable EEPROM"));
   } else if (!strcmp(cmd, "load")) {
-    Serial.println(lesson.load() ? F("OK loaded EEPROM") : F("ERR no saved recording"));
+    if (!lesson.load()) Serial.println(F("ERR no saved recording"));
+    else if (!lesson.baseInRange()) {
+      Serial.print(F("WARN loaded EEPROM; playback blocked outside J1 ")); printBaseRange(); Serial.println(F(" deg"));
+    } else Serial.println(F("OK loaded EEPROM"));
   } else Serial.println(F("ERR use record, stop, play, save or load"));
 }
 
@@ -766,7 +783,10 @@ void command(char *line) {
     if (recording) finishRecord(millis());
     releaseMotion();
     Serial.println(F("OK stopped"));
+  } else if (n == 2 && !strcmp(cmd, "log") && !strcmp(v[1], "exp")) {
+    beginExperiment();
   } else if (n == 2 && !strcmp(cmd, "log") && (!strcmp(v[1], "on") || !strcmp(v[1], "off"))) {
+    experiment = false;
     logging = !strcmp(v[1], "on");
     Serial.println(logging ? F("OK log on") : F("OK log off"));
   } else if (n == 1 && !strcmp(cmd, "help")) requestReport(true);
@@ -782,6 +802,7 @@ void command(char *line) {
   } else if (movingToStart && !(mode == IK && !strcmp(cmd, "preview")))
     Serial.println(F("BUSY start; wait for OK reached or use stop"));
   else if (n == 2 && !strcmp(cmd, "mode")) selectMode(v[1]);
+  else if (experiment && !strcmp(cmd, "zero")) Serial.println(F("ERR end experiment before calibration"));
   else if (n == 2 && !strcmp(cmd, "zero") && !strcmp(v[1], "base")) setBaseZero();
   else if (n >= 2 && !strcmp(cmd, "zero")) setReference(v, n);
   else if (mode != TEACH && n == 3 && (!strcmp(cmd, "goto") || !strcmp(cmd, "jog"))) {
@@ -850,7 +871,7 @@ void setup() {
   referenced = loadReference(reference);
   lesson.load();
   drives.sample();
-  Serial.println(F("Mega arm ready | modes-19 | JOY | ? checks serial; type help;"));
+  Serial.println(F("Mega arm ready | modes-28 | JOY | ? checks serial; type help;"));
   Serial.println(referenced ? F("Reference loaded") : F("FK/IK: set reference with zero pose, zero up or zero flat; see help"));
 }
 

@@ -9,6 +9,10 @@ constexpr uint8_t AXES = 5;
 constexpr uint8_t ALL_AXES = 0x1f;
 constexpr uint8_t ARM_AXES = 0x0f;
 constexpr uint8_t GRIPPER = 4;
+// Откат из-за натяжения проводов наблюдался при 106,2° и 238,3°.
+// Дополнительный диапазон датчика нужен только для возврата к рабочим углам.
+constexpr int BASE_MIN_DEG = 112, BASE_MAX_DEG = 232;
+constexpr int BASE_FEEDBACK_MARGIN_DEG = 5;
 struct Pose { float deg[AXES]; };       // Углы в системе датчиков.
 struct Tool { float x, y, z; };         // Центр захвата, мм.
 struct Reference {

@@ -13,6 +13,7 @@ public:
   uint16_t count = 0;
   void append(uint16_t ms, const Pose &pose);
   Pose pose(uint16_t index) const;
+  bool baseInRange() const;
   uint16_t time(uint16_t index) const { return frames[index].ms; }
   bool save();
   bool load();

@@ -57,7 +57,7 @@ sealed class AngleFile : IDisposable
     public void Dispose() { if (writer != null) { writer.Dispose(); writer = null; } }
 }
 
-sealed class Recorder : Form
+sealed partial class Recorder : Form
 {
     const int HistoryLimit = 50;
     static readonly Dictionary<string, string> EnglishText = new Dictionary<string, string> {
@@ -113,6 +113,10 @@ sealed class Recorder : Form
         { "Горизонтально", "Horizontal" },
         { "По углам A, B, C", "Use angles A, B, C" },
         { "Начать запись в TXT", "Start TXT recording" },
+        { "Начать опыт", "Start trial" },
+        { "Завершить опыт", "Finish trial" },
+        { "Анализ…", "Analyze…" },
+        { "Серия", "Series" },
         { "Остановить запись в TXT", "Stop TXT recording" },
         { "Ожидание ответа платы", "Waiting for board response" },
         { "Идёт запись", "Recording" },
@@ -162,7 +166,7 @@ sealed class Recorder : Form
         writeCommand = transport ?? new Action<string>(port.WriteLine);
         Text = "Система управления манипулятором";
         Font = new Font("Segoe UI", 9);
-        ClientSize = new Size(950, 570);
+        ClientSize = new Size(1050, 620);
         MinimumSize = new Size(760, 550);
         Padding = new Padding(12);
 
@@ -208,6 +212,7 @@ sealed class Recorder : Form
             Send(waiting || capturing ? "log off" : "log on");
         };
         AddRow(layout, capture);
+        AddTrialControls(layout);
 
         var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 69));
@@ -365,6 +370,7 @@ sealed class Recorder : Form
             NumericUpDown x = Number(actions, "X, мм", -280, 280);
             NumericUpDown y = Number(actions, "Y, мм", -280, 280);
             NumericUpDown z = Number(actions, "Z, мм", 0, 330);
+            ikFields = new[]{x,y,z};
             ComboBox grip = Choices(actions, "Губки", "Сохранить", "Открыть", "Закрыть");
             Func<string> jaws = delegate { return new[] { "", " 0", " 90" }[grip.SelectedIndex]; };
             Func<string> xyz = delegate { return Value(x) + " " + Value(y) + " " + Value(z) + jaws(); };
@@ -421,6 +427,17 @@ sealed class Recorder : Form
     void Send(string cmd)
     {
         if (!connected) return;
+        if (!BeforeTrialCommand(cmd)) return;
+        // Поле общее с jog. Смещение проверяет плата по текущей цели, а не по последнему pos.
+        string[] fields = cmd.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        double angle;
+        if (fields.Length == 3 && fields[0].Equals("goto", StringComparison.OrdinalIgnoreCase) &&
+            fields[1] == "1" && double.TryParse(fields[2], NumberStyles.Float, CultureInfo.InvariantCulture, out angle) &&
+            !BaseLimits.Allows(angle)) {
+            Note(string.Format(english ? "J1 cable limit · {0}–{1}°" : "J1 ограничен проводами · {0}–{1}°",
+                               BaseLimits.Min, BaseLimits.Max));
+            return;
+        }
         try {
             writeCommand(cmd);
             if (string.Equals(cmd, "log on", StringComparison.OrdinalIgnoreCase)) {
@@ -454,7 +471,8 @@ sealed class Recorder : Form
 
     void RefreshCapture()
     {
-        fileToggle.Enabled = connected && SupportsCapture;
+        fileToggle.Enabled = connected && SupportsCapture && !TrialActive;
+        RefreshTrialControls();
         SetCaption(fileToggle, waiting || capturing ? "Остановить запись в TXT" : "Начать запись в TXT");
         string state = waiting ? "Ожидание ответа платы" : capturing ? "Идёт запись" : "Запись выключена";
         fileStatus.Text = string.Format(Translate("{0}   |   строк: {1}   |   joint_angles.txt"), Translate(state), file.Rows);
@@ -501,6 +519,7 @@ sealed class Recorder : Form
 
     void Disconnect(Exception error = null)
     {
+        FinishTrial("disconnect");
         timer.Stop();
         SetConnected(false);
         EndCapture();
@@ -551,6 +570,7 @@ sealed class Recorder : Form
 
     void HandleLine(string line)
     {
+        if (TrialLine(line)) return;
         if (line.StartsWith("DATA,", StringComparison.Ordinal)) {
             if (mode.Length == 0) {
                 if (line.Contains(",teach,")) SetMode("teach");

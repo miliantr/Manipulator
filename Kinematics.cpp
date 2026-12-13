@@ -6,8 +6,8 @@ namespace arm {
 constexpr float HEIGHT = 50, UPPER_ARM = 85, FOREARM = 85, TOOL = 110;
 constexpr float RAD = 0.01745329252f;
 
-float lower(uint8_t i) { return i == 0 ? 75 : 0; }
-float upper(uint8_t i) { return i == 0 ? 250 : 90; }
+float lower(uint8_t i) { return i == 0 ? BASE_MIN_DEG : 0; }
+float upper(uint8_t i) { return i == 0 ? BASE_MAX_DEG : 90; }
 bool inRange(uint8_t i, float v, float margin) {
   return v >= lower(i) - margin && v <= upper(i) + margin;
 }
@@ -57,6 +57,9 @@ Tool forward(const Pose &p, const Reference &r) {
   return points[GRIPPER];
 }
 namespace {
+// Координаты в плоскости звеньев, относительно оси плеча (мм).
+struct PlanePoint { float radial, height; };
+
 // Варианты сравниваем в шкале датчиков. J5 не участвует в геометрии.
 struct PositionSearch {
   const Tool &goal;
@@ -66,7 +69,7 @@ struct PositionSearch {
   float bestCost;
 
   float sensorAngle(uint8_t axis, float modelDeg) const {
-    return current.deg[axis] + ref.direction[axis] * wrap(modelDeg - modelAngle(axis, current, ref));
+    return current.deg[axis] + float(ref.direction[axis]) * wrap(modelDeg - modelAngle(axis, current, ref));
   }
 
   void consider(float base, float shoulder, float elbow, float wrist) {
@@ -89,12 +92,12 @@ struct PositionSearch {
 
   // При выбранном угле одного сустава остаётся треугольник с двумя известными звеньями.
   // Если фиксируем локоть или кисть, складываем соседние звенья в один вектор.
-  void solvePair(float base, float radial, float height, uint8_t fixed, float q) {
+  void solvePair(float base, PlanePoint point, uint8_t fixed, float q) {
     float first = UPPER_ARM, second = TOOL, offset = 0;
     const float cs = cosf(q), sn = sinf(q);
     if (fixed == 1) {
-      radial -= UPPER_ARM * cs;
-      height -= UPPER_ARM * sn;
+      point.radial -= UPPER_ARM * cs;
+      point.height -= UPPER_ARM * sn;
       first = FOREARM;
     } else if (fixed == 2) {
       first = hypotf(UPPER_ARM + FOREARM*cs, FOREARM*sn);
@@ -104,23 +107,24 @@ struct PositionSearch {
       second = hypotf(FOREARM + TOOL*cs, TOOL*sn);
       offset = atan2f(TOOL*sn, FOREARM + TOOL*cs);
     }
-    const float cosine = (radial*radial + height*height - first*first - second*second) / (2*first*second);
+    const float distanceSquared = point.radial * point.radial + point.height * point.height;
+    const float cosine = (distanceSquared - first*first - second*second) / (2*first*second);
     if (fabsf(cosine) > 1.00002f) return;
     const float bend = acosf(fmaxf(-1, fminf(1, cosine)));
-    const float line = atan2f(height, radial);
+    const float line = atan2f(point.height, point.radial);
     const float skew = atan2f(second*sinf(bend), first + second*cosf(bend));
     // При почти прямых звеньях проверяем и точно прямую ветвь с той же проверкой FK.
     const uint8_t count = cosine >= 0.99999f && bend > 0 ? 3 : 2;
     const int8_t signs[] = {1, -1, 0};
     for (uint8_t i = 0; i < count; ++i) {
-      const float a = line - signs[i]*skew, b = signs[i]*bend;
+      const float a = line - float(signs[i])*skew, b = float(signs[i])*bend;
       if (fixed == 1) consider(base, q, a-q, b);
       else if (fixed == 2) consider(base, a-offset, q, b+offset-q);
       else consider(base, a, b-offset, q);
     }
   }
 
-  void searchPlane(float yawDeg, float radial, float height) {
+  void searchPlane(float yawDeg, const PlanePoint &point) {
     const float base = sensorAngle(0, yawDeg);
     if (!inRange(0, base, 0.01f)) return;
     for (uint8_t axis = 1; axis <= 3; ++axis) {
@@ -130,12 +134,12 @@ struct PositionSearch {
       const float choices[] = {current.deg[axis], lower(axis), upper(axis), (lower(axis)+upper(axis))/2};
       for (uint8_t i = 0; i < 4; ++i) {
         if (i && fabsf(choices[i]-choices[0]) < 0.0001f) continue;
-        const float q = now + ref.direction[axis] * (choices[i]-current.deg[axis]);
-        solvePair(base, radial, height, axis, q*RAD);
+        const float q = now + float(ref.direction[axis]) * (choices[i]-current.deg[axis]);
+        solvePair(base, point, axis, q*RAD);
       }
     }
     for (int16_t q = 0; q <= 180; q += 180) {
-      if (inRange(2, sensorAngle(2, q))) solvePair(base, radial, height, 2, q*RAD);
+      if (inRange(2, sensorAngle(2, float(q)))) solvePair(base, point, 2, float(q)*RAD);
     }
   }
 };
@@ -157,11 +161,11 @@ IkResult solvePosition(const Tool &goal, const Pose &current, const Reference &r
   PositionSearch search = {goal, current, ref, answer, INFINITY};
   const float currentYaw = modelAngle(0, current, ref);
   if (radius <= 0.075f)
-    search.searchPlane(currentYaw, goal.x*cosf(currentYaw*RAD) + goal.y*sinf(currentYaw*RAD), height);
+    search.searchPlane(currentYaw, {goal.x*cosf(currentYaw*RAD) + goal.y*sinf(currentYaw*RAD), height});
   if (radius > 0) {
     const float yaw = atan2f(goal.y, goal.x) / RAD;
-    search.searchPlane(yaw, radius, height);
-    search.searchPlane(yaw + 180, -radius, height);
+    search.searchPlane(yaw, {radius, height});
+    search.searchPlane(yaw + 180, {-radius, height});
   }
   return isfinite(search.bestCost) ? IkResult::Solved : IkResult::JointLimits;
 }

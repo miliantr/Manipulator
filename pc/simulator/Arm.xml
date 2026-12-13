@@ -1,0 +1,39 @@
+<mujoco model="MAI desk arm">
+  <compiler angle="degree"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
+  <default>
+    <joint type="hinge" axis="0 -1 0" limited="true" armature="0.001" damping="0.025"/>
+    <geom type="capsule" contype="2" conaffinity="1" rgba="0.10 0.50 0.66 1"/>
+  </default>
+  <worldbody>
+    <geom type="plane" size="0.5 0.5 0.01" contype="1" conaffinity="2" rgba="0.24 0.31 0.37 1"/>
+    <body name="base" pos="0 0 0.05">
+      <joint name="J1" axis="0 0 1" ref="159.736" range="112 232" armature="0.003"/>
+      <geom type="cylinder" size="0.044 0.022" pos="0 0 -0.025" mass="0.18"/>
+      <body name="upper">
+        <joint name="J2" ref="91.155" range="0 90" armature="0.003"/>
+        <geom size="0.016" fromto="0 0 0 0 0 0.085" mass="0.115"/>
+        <body name="forearm" pos="0 0 0.085">
+          <joint name="J3" ref="89.693" range="0 90"/>
+          <geom size="0.014" fromto="0 0 0 0 0 0.085" mass="0.1"/>
+          <body name="tool" pos="0 0 0.085">
+            <joint name="J4" ref="90.446" range="0 90"/>
+            <geom size="0.014" fromto="0 0 0 0 0 0.06" mass="0.075"/>
+            <site name="tcp" pos="0 0 0.11" size="0.003"/>
+            <body name="left" pos="0 0.004 0.06">
+              <joint name="leftSlide" type="slide" axis="0 1 0" range="0 0.017" damping="0.4"/>
+              <geom type="box" size="0.005 0.0035 0.025" pos="0 0 0.025" mass="0.01"/>
+            </body>
+            <body name="right" pos="0 -0.004 0.06">
+              <joint name="rightSlide" type="slide" axis="0 -1 0" range="0 0.017" damping="0.4"/>
+              <geom type="box" size="0.005 0.0035 0.025" pos="0 0 0.025" mass="0.01"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <keyframe>
+    <key name="start" qpos="2.792526803 1.570796327 1.570796327 1.570796327 0 0"/>
+  </keyframe>
+</mujoco>

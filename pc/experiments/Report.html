@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Траектории манипулятора · МАИ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142f43;background:#f1f5f7;font:14px/1.48 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}header{background:#102e41;color:#f6fafb}main,.wrap{max-width:1380px;margin:auto;padding:20px 34px}.wrap,nav,.line,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.wrap{padding-top:17px;padding-bottom:17px}.brand{font-weight:650;font-size:21px;letter-spacing:-.4px}.meta{margin-left:auto;color:#b8d7e1;font-size:13px}.eyebrow{font-size:11px;letter-spacing:1.55px;font-weight:650;color:#587184;text-transform:uppercase}nav{gap:20px;align-items:flex-end;margin-bottom:16px}label{display:flex;flex-direction:column;gap:5px;font-weight:600;min-width:0}nav label{flex:1 1 270px}nav label:last-child{flex:0 1 190px}select,button{font:inherit;font-weight:500;max-width:100%;border:1px solid #ccdae1;box-shadow:0 2px 3px #19324405;background:white;border-radius:7px;padding:8px 11px;color:#143346;cursor:pointer}select:focus,button:focus{outline:2px solid #378b9c}select:disabled{opacity:.55}section,.card{background:white;border:1px solid #dfe7ea;border-radius:12px;padding:17px 20px;min-width:0}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:14px 0}.card{padding:14px 18px}.val{font-weight:650;font-size:28px;letter-spacing:-.7px;margin:3px 0}.val small{font-size:15px;letter-spacing:0;font-weight:500}.small,small{font-size:13px;color:#566c7b}.graphs{display:grid;grid-template-columns:1.18fr 1fr;gap:14px}h2{font-size:18px;margin:0;font-weight:650;letter-spacing:-.3px}.line{justify-content:space-between;margin-bottom:7px}.line select{font-size:13px;padding:5px 8px}#notice{border-left:3px solid #c47723;border-radius:2px 8px 8px 2px;background:#fff6e6;color:#74501e;padding:10px 14px}#notice.ok{color:#145856;background:#e2f5ee;border-color:#148273}.legend{gap:17px;margin:10px 0;color:#354f5e}.key:before{display:inline-block;content:"";vertical-align:middle;width:19px;border-top:3px solid var(--c);margin-right:6px;border-radius:3px}.chart{width:100%;height:287px;display:block;touch-action:pan-y}.chart text{font:12px "Segoe UI",Arial;fill:#587184}.chart .gridline{stroke:#e6edef;stroke-width:1}.chart path{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.inspect{min-height:21px;font-size:13px;font-weight:600;color:#335766;margin:3px 0}.stack{margin-top:14px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{padding:9px 13px;border-bottom:1px solid #e7eef1;text-align:right}th{font-size:12px;color:#567084;font-weight:600;background:#f4f8fa}td:first-child,th:first-child{text-align:left}td:first-child{font-weight:600}tbody tr:last-child td{border-bottom:0}#list tr{cursor:pointer}tr.on,#list tr:hover{background:#e8f6f5}tr.on td:first-child{color:#00716f}p{margin:7px 0 0}.chip{padding:3px 9px;border-radius:6px;color:#10685f;background:#dff4ef;font-size:12px}.muted{color:#5d7180}summary{font-size:16px;font-weight:600;cursor:pointer}footer{margin:18px 0;color:#5d7180}#notes{margin-bottom:10px}#axes{color:#17696d}#save{font-size:13px;background:#0b686a;color:white;border:0}#details b{color:#113f51}
+@media(max-width:900px){.graphs{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,1fr)}main,.wrap{padding:14px}.meta{margin:0}nav{gap:10px}.val{font-size:24px}}
+@media(max-width:510px){.card,section{padding:12px}.grid{gap:8px}.brand{font-size:18px}.chart{height:245px}}
+@media print{body{background:white}main{padding:0}section,.graphs,.grid{break-inside:avoid}button{display:none}.chart{height:230px}}
+</style>
+<header><div class="wrap"><svg width="35" height="32" viewBox="0 0 35 32" aria-hidden="true"><path d="M3 28H23M12 27L6 10L20 4L29 16" stroke="#52d2c7" stroke-width="3.5" fill="none" stroke-linecap="round"/><g stroke="#c9fcf8" stroke-width="2.5" fill="#102e41"><circle cx="6" cy="10" r="3.6"/><circle cx="20" cy="4" r="2.7"/></g><path d="M24 17L29 15L33 17M25 18L27 22M33 18L32 22" fill="none" stroke="#c9fcf8" stroke-width="2"/></svg><div class="brand">Траектории манипулятора</div><div class="meta">МАИ &nbsp; / &nbsp; Медведев В. Д. &nbsp; · &nbsp; MuJoCo 3.3.7</div></div></header>
+<main>
+<nav>
+<label><span class="eyebrow">Проход физической руки</span><select id="run"></select></label>
+<label><span class="eyebrow">Сравнить с</span><select id="ref"></select></label>
+<label><span class="eyebrow">Совмещение</span><select id="align"><option>Время, с</option><option>Доля времени, %</option></select></label>
+</nav>
+<div id="notice"></div>
+<div class="grid" id="cards"></div>
+<div class="legend" id="legend"></div>
+<div class="graphs">
+<section><div class="line"><h2>Движение во времени</h2><select id="channel"></select></div>
+<svg id="time" class="chart"></svg><div id="it" class="inspect"></div><div class="small" id="timeNote"></div></section>
+<section><div class="line"><h2>Траектория захвата</h2><select id="plane"><option>X · Y</option><option>X · Z</option><option>Y · Z</option></select></div>
+<svg id="path" class="chart"></svg><div id="ip" class="inspect"></div><div class="small">Начало отмечено кругом, конец — квадратом. Масштаб осей одинаковый, мм.</div></section>
+</div>
+<section class="stack"><div class="line"><h2 id="errorsTitle">Расхождение по каналам</h2><button id="save">Скачать пары TSV</button></div><div id="notes" class="small"></div><div class="scroll"><table id="errors"></table></div><p id="details" class="small"></p></section>
+<section class="stack"><div class="line"><h2>Все проходы</h2><span class="small">Нажмите на строку, чтобы открыть графики</span></div><div class="scroll"><table id="list"></table></div>
+<p class="small">В таблице для каждого прохода приведено сравнение с его моделью. Ошибка в точке B рассчитана по средним XYZ через 0,2–0,5 с после движения. Длины считаются по несглаженным отсчётам и зависят от шума и частоты записи.</p></section>
+<section class="stack"><h2>Повторяемость в точке B</h2><div class="scroll" id="rep"></div></section>
+<section class="stack"><details><summary>Как читать результаты</summary>
+<p>Координаты физической руки вычислены по углам датчиков через прямую кинематику. Они не измеряют деформацию звеньев, люфт за датчиком и абсолютное положение в пространстве. Для проверки FK нужна независимая разметка или измерительная система.</p>
+<p>Для опытов ARM1 модель начинает в первой измеренной позе с нулевой скоростью. На каждом интервале она получает предыдущую уставку регулятора. Для оси без новой команды остаётся последнее задание. Время определяется по меткам Arduino, округление накопленного времени MuJoCo до шага 2 мс. Привязка для вычисления XYZ обеих траекторий взята с платы. Геометрия и динамика в MuJoCo приближённые. Это сравнение откликов на задания замкнутого регулятора, не независимый прогноз работы всего контроллера.</p>
+<p>Для архивных IK01–IK03 использована реконструкция по конечной точке B и начальным углам, расчёт IK по привязке модели. Время отправки неизвестно, началом считается первый отсчёт move. Исходные журналы использовались для оценки калибровки модели, поэтому необходимы отдельные проверочные серии.</p>
+<p>Ошибка e равна первому сигналу минус второй. RMSE — корень из среднего e². Выборочное СКО — корень из суммы (e − среднее e)², делённой на N − 1. RMSE 3D — корень из среднего квадрата расстояния между центрами захвата. СКО 3D — корень из суммы выборочных дисперсий ошибок X, Y, Z после вычитания среднего смещения по каждой оси. Нулевой отсчёт при сравнении с моделью исключён. Пропуски не заполняются нулями. J5 — степень открытия в угловой шкале, в геометрию центра захвата она не входит.</p>
+<p>Для двух физических проходов сопоставляются времена от начала каждой фазы до конца их общего интервала. Вторая кривая интерполируется по первой без экстраполяции. Совмещение по доле длительности убирает различие общего времени, поэтому показатели в этом режиме характеризуют форму движения. Сравнивайте одинаковые A и B при одинаковой калибровке.</p>
+</details></section><footer>Углы в градусах · координаты в миллиметрах · время по меткам платы</footer>
+</main><script>
+"use strict";
+const dataset=/*DATA*/;
+const runs=dataset.runs, $=id=>document.getElementById(id), ok=Number.isFinite,
+fmt=(n,d=2)=>ok(n)?n.toFixed(d).replace('.',','):'—',
+safe=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+vnames=['J1','J2','J3','J4','J5','X','Y','Z','Ошибка 3D'], units=i=>i<5?'°':'мм',
+phase={move:'Движение',record:'Ручной проход',play:'Воспроизведение',start:'Возврат',idle:'Покой',first_frame:'Подвод'},
+kinds={sync:'По уставкам',scenario:'Реконструкция',none:'Только рука'},
+title=r=>r.id+'  /  '+r.mode.toUpperCase()+' · '+(phase[r.phase]||r.phase),
+duration=r=>r.t[r.t.length-1], colors=['#047975','#d26929','#7568af'];
+let current,second,series,errors,download;
+function options(el,arr){el.replaceChildren(...arr.map(x=>new Option(x[0],x[1])))}
+options($('run'),runs.map((r,i)=>[title(r),i]));
+options($('channel'),vnames.map((n,i)=>[n+' · '+units(i),i]));
+const avg=a=>a.reduce((p,c)=>p+c,0)/a.length;
+const sq=x=>x*x;
+function stats(a){
+ a=a.filter(ok);if(!a.length)return [null,null,null,null,0];
+ let b=avg(a);return [b,Math.sqrt(avg(a.map(sq))),a.length>1?Math.sqrt(a.reduce((s,x)=>s+sq(x-b),0)/(a.length-1)):null,a.reduce((p,c)=>Math.max(p,Math.abs(c)),0),a.length];
+}
+function choose(){
+ current=runs[+$('run').value];
+ let opts=current.sim.length?[['MuJoCo · '+kinds[current.kind].toLowerCase(),'model']]:[];
+ opts.push(['Только измерения','single']);
+ runs.forEach((s,i)=>{if(s!==current)opts.push([title(s),i])});
+ options($('ref'),opts);$('align').selectedIndex=0;
+ if(current.phase==='record'){
+   let k=runs.findIndex(r=>r.phase==='play'&&r.series===current.series&&r.id.split(' · ')[0]===current.id.split(' · ')[0]);
+   if(k>=0)$('ref').value=k;
+ }
+ $('channel').value=current.series==='IK03'?'7':'5';
+ $('plane').selectedIndex=current.series==='IK03'?1:0;compare();
+}
+function compare(){
+ const a=current, b=runs[+$('ref').value], sim=$('ref').value==='model';
+ second=b;
+ $('align').disabled=!b;if(!b)$('align').selectedIndex=0;
+ const norm=$('align').selectedIndex===1;
+ const axis=r=>r.t.map(x=>norm?100*x/duration(r):x/1000);
+ const t=axis(a),u=b?axis(b):t, y=b?b.arm:sim?a.sim:[];
+ const notices=a.notes.slice();
+ if(b){
+   if((!a.A||!b.A||String(a.A)!==String(b.A)||String(a.B)!==String(b.B))||a.phase==='start'||b.phase==='start')notices.push('Проверьте, что сравниваете один маршрут в одном направлении.');
+   if(!b.usable)notices.push('У второго прохода есть замечания к данным.');
+   if(norm)notices.push('Сравнение по доле длительности, без оценки абсолютного запаздывания.');
+ }
+ if(!notices.length)notices.push('По журналу платы · задания и измерения получены в одном цикле управления.');
+ $('notice').className=a.notes.length||b?'':'ok';$('notice').textContent=notices.join(' ');
+ const pairs=[];let k=0;
+ if(y.length)for(let i=sim?1:0;i<t.length;i++){
+    if(t[i]>u[u.length-1] || t[i]<u[0])continue;
+    while(k+1<u.length && u[k+1]<=t[i])k++;
+    let z=y[k];
+    if(u[k]!==t[i]) {
+      if(k+1>=u.length || b.t[k+1]-b.t[k]>(b.legacy?160:32))continue;
+      let w=(t[i]-u[k])/(u[k+1]-u[k]);
+      z=z.map((n,j)=>ok(n)&&ok(y[k+1][j])?n+(y[k+1][j]-n)*w:null);
+    }
+    const e=a.arm[i].map((n,j)=>ok(n)&&ok(z[j])&&!(sim&&j===4&&a.stats[4][0]===null)?n-z[j]:null);
+    const d=e.slice(5).every(ok)?Math.hypot(...e.slice(5)):null;
+    pairs.push({t:t[i],a:a.arm[i],b:z,e,d});
+ }
+ errors=pairs;let st=stats(pairs.map(p=>p.d));
+ const valid3=pairs.filter(p=>ok(p.d)),sd3=valid3.length>1?Math.hypot(...[5,6,7].map(j=>stats(valid3.map(p=>p.e[j]))[2])):null;
+ $('channel').options[8].disabled=!y.length;
+ if(!y.length&&$('channel').selectedIndex===8)$('channel').value=5;
+ const left=duration(a)/1000, right=b?duration(b)/1000:null;
+ function card(label,val,unit,foot){return '<div class="card"><div class="eyebrow">'+label+'</div><div class="val">'+val+' <small>'+unit+'</small></div><div class="small">'+foot+'</div></div>'}
+ $('cards').innerHTML=card('Длительность',fmt(left,3),'с',b?'Второй проход '+fmt(right,3)+' с':a.t.length+' отсчётов, включая границы')+
+   card('Длина пути',fmt(a.length,1),'мм',b?'Второй проход '+fmt(b.length,1)+' мм':'По координатам центра захвата')+
+   (y.length?card('RMSE 3D',fmt(st[1]),'мм',st[4]+' пар · '+(norm?'доля времени':'общий интервал'))+card('СКО 3D',fmt(sd3),'мм','Пик расхождения '+fmt(st[3])+' мм'):
+   card('Начальная высота',fmt(a.arm[0][7]),'мм','По датчикам, FK')+card('Конечная высота',fmt(a.arm.at(-1)[7]),'мм','По датчикам, FK'));
+ const key=(label,i)=>'<span class="key" style="--c:'+colors[i]+'">'+safe(label)+'</span>';
+ $('legend').innerHTML=key('Рука · '+title(a),0)+(y.length?key(sim?'MuJoCo · '+kinds[a.kind]:title(b),1):'');
+ series=[{t,ys:a.arm},{t:u,ys:y}];draw();
+ $('errorsTitle').textContent=y.length?'Расхождение по каналам':'Разброс измерений внутри прохода';
+ $('notes').textContent=y.length?'Знак разности — первый ряд минус второй. RMSE включает смещение, выборочное СКО считается относительно среднего.':'При движении разброс включает изменение позы. Шум датчика оценивайте только в покое.';
+ const head=y.length?['Канал','Среднее e','RMSE','СКО','Макс. |e|','Пар']:['Канал','Среднее','СКО','Минимум','Максимум','Отсчётов'];
+ table('errors',head,vnames.slice(0,8).map((name,j)=>{
+    let values=y.length?pairs.map(p=>p.e[j]):a.arm.map(p=>p[j]);values=values.filter(ok);let m=stats(values);
+    let z=y.length?m.slice(0,4):[m[0],m[2],values.reduce((p,x)=>Math.min(p,x),Infinity),values.reduce((p,x)=>Math.max(p,x),-Infinity)];
+    return [name+' · '+units(j),...z.map(v=>fmt(v)),m[4]];
+ }));
+ $('details').textContent=(a.B?'Маршрут A ('+a.A.join(', ')+') → B ('+a.B.join(', ')+') мм. ':'')+(a.endpoint?'Средняя позиция после движения ('+a.endpoint.map(x=>fmt(x)).join(' · ')+') мм. ':'')+(sim&&a.stats[4][0]===null?'Команда J5 не записана, сравнение губок исключено.':'');
+ $('save').hidden=!pairs.length;
+ download=()=>{let cols=vnames.slice(0,8),head=[norm?'progress_pct':'time_s',...['arm_','ref_','error_'].flatMap(s=>cols.map(n=>s+n)),'distance_mm'];
+ let data=[head,...pairs.map(p=>[p.t,...p.a,...p.b,...p.e,p.d])].map(r=>r.join('\t')).join('\r\n');
+ let link=document.createElement('a');link.download='comparison.tsv';link.href=URL.createObjectURL(new Blob(['\uFEFF',data],{type:'text/tab-separated-values'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+ Array.from($('list').querySelectorAll('tbody tr')).forEach((el,i)=>el.classList.toggle('on',runs[i]===a));
+}
+
+function plot(id,groups,equal,names,unit){
+ let el=$(id), w=el.clientWidth||480,h=el.clientHeight||286,L=52,T=20,W=w-L-18,H=h-T-34;
+ el.setAttribute('viewBox','0 0 '+w+' '+h);
+ let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+ groups.forEach(g=>g.forEach(p=>{if(p.every(ok)){let [x,y]=p;xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y)}}));
+ if(!ok(xmin)){el.innerHTML='<text x="20" y="38">Нет достоверных пар для канала</text>';el.onpointermove=null;return}
+ let dx=Math.max(xmax-xmin,.01),dy=Math.max(ymax-ymin,.1);
+ if(equal){let scale=Math.max(dx/W,dy/H);dx=W*scale*1.14;dy=H*scale*1.14;xmin=(xmin+xmax-dx)/2}
+ dy*=equal?1:1.16;ymin=(ymin+ymax-dy)/2;
+ const X=x=>L+(x-xmin)*W/dx,Y=y=>T+H-(y-ymin)*H/dy;
+ let out='', grid=(x,y,x2,y2)=>'<line class="gridline" x1="'+x+'" y1="'+y+'" x2="'+x2+'" y2="'+y2+'"/>',
+ label=(x,y,text,anchor)=>'<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'">'+text+'</text>';
+ let nx=w<460?4:6;
+ for(let j=0;j<=nx;j++){
+   let x=L+j*W/nx;out+=grid(x,T,x,T+H)+label(x,T+H+20,fmt(xmin+j*dx/nx,dx>22?0:dx>6?1:2),j===nx?'end':'middle')
+ }
+ for(let j=0;j<=5;j++){
+   let y=T+j*H/5;out+=grid(L,y,L+W,y)+label(L-8,y+4,fmt(ymin+(5-j)*dy/5,dy>25?0:dy>3?1:2),'end')
+ }
+ out+=label(L,12,names[1],'start')+label(L+W,12,names[0],'end');
+ const dots=[];
+ groups.forEach((g,i)=>{
+    let valid=[],d='',pen=false;
+    for(let p of g){
+      if(!p.every(ok)){pen=false;continue}
+      const x=X(p[0]),y=Y(p[1]);dots.push([x,y,p[0],p[1],i]);valid.push([x,y]);d+=(pen?'L':'M')+x.toFixed(2)+' '+y.toFixed(2);pen=true
+    }
+    out+='<path stroke="'+colors[i]+'" d="'+d+'" '+(i===1?'stroke-dasharray="7 4"':'')+'/>';
+    if(!valid.length)return;
+    const mark=(x,y,r)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" stroke="'+colors[i]+'" stroke-width="1.7" fill="white"/>';
+    if(valid.length<44)valid.forEach(p=>out+=mark(...p,2.4));
+    if(equal){
+      out+=mark(...valid[0],4.4);
+      let [x,y]=valid.at(-1);out+='<rect x="'+(x-4)+'" y="'+(y-4)+'" width="8" height="8" fill="'+colors[i]+'"/>'
+    }
+ });
+ el.innerHTML=out+'<circle r="5" stroke="white" stroke-width="2" visibility="hidden"/>';
+ let dot=el.lastElementChild, info=$(equal?'ip':'it');
+ info.textContent='Наведите на график, чтобы прочитать отсчёт';
+ el.onpointermove=ev=>{
+   const rect=el.getBoundingClientRect(),x=ev.clientX-rect.left,y=ev.clientY-rect.top;
+   let d=Infinity,hit;
+   for(let p of dots){let r=sq(p[0]-x)+sq(p[1]-y);if(r<d){d=r;hit=p}}
+   dot.setAttribute('cx',hit[0]);dot.setAttribute('cy',hit[1]);dot.setAttribute('fill',colors[hit[4]]);dot.setAttribute('visibility','visible');
+   info.style.color=colors[hit[4]];info.textContent=(hit[4]?(second?'Второй проход':'MuJoCo'):'Рука')+' · '+fmt(hit[2],equal?2:3)+' '+(equal?'мм':$('align').selectedIndex?'%':'с')+'   /   '+fmt(hit[3])+' '+unit;
+ };
+}
+function draw(){
+ if(!series)return;
+ let j=+$('channel').value, norm=$('align').selectedIndex, plain=j<8;
+ const curves=plain?series.map(g=>g.ys.map((r,i)=>[g.t[i],r[j]])):[errors.map(p=>[p.t,p.d])];
+ plot('time',curves,false,[norm?'Доля времени, %':'Время, с',vnames[j]+', '+units(j)],units(j));
+ const [x,y]=[[5,6],[5,7],[6,7]][$('plane').selectedIndex];
+ plot('path',series.map(g=>g.ys.map(p=>[p[x],p[y]])),true,[vnames[x]+', мм',vnames[y]+', мм'],'мм');
+ $('timeNote').textContent=norm?'Обе фазы приведены к 100 % длительности.':plain?'Ноль времени — первый отсчёт выбранной фазы.':'Длина вектора разности XYZ для каждой пары.';
+}
+function table(id,head,rows){
+ $(id).innerHTML='<thead><tr>'+head.map(s=>'<th>'+safe(s)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(s=>'<td>'+safe(s)+'</td>').join('')+'</tr>').join('')+'</tbody>'
+}
+table('list',['Проход','Фаза','Модель','Время, с','Путь, мм','RMSE 3D, мм','СКО 3D, мм','До B, мм','Качество'],runs.map(r=>[r.id,r.mode.toUpperCase()+' · '+(phase[r.phase]||r.phase),kinds[r.kind],fmt(duration(r)/1000,3),fmt(r.length,1),fmt(r.rms3),fmt(r.sd3),fmt(r.endError),r.usable?'Без пропусков':'Проверить']));
+Array.from($('list').querySelectorAll('tbody tr')).forEach((el,i)=>el.onclick=()=>{$('run').value=i;choose();window.scrollTo(0,0)});
+$('rep').innerHTML='<p>Для оценки разброса повторите один и тот же переход минимум три раза с общей привязкой. Выберите полученные файлы вместе. Архивные реконструкции и ручные демонстрации в расчёт не входят.</p>';
+if(dataset.repeat.length){
+ $('rep').innerHTML+='<table id="groups"></table><p class="small">Пространственное СКО — корень из суммы квадратов расстояний до центра группы, делённой на N − 1. Отдельно показано смещение центра относительно B. Одинаковые названия при разных калибровках образуют отдельные группы.</p>';
+ table('groups',['Серия','N','Центр X · Y · Z, мм','Пространственное СКО, мм','Смещение, мм'],dataset.repeat.map(g=>[g.key,g.n,g.mean.map(x=>fmt(x)).join(' · '),fmt(g.scatter),fmt(g.bias)]));
+}
+$('run').onchange=choose;$('ref').onchange=compare;$('align').onchange=compare;$('channel').onchange=draw;$('plane').onchange=draw;$('save').onclick=()=>download();
+window.addEventListener('resize',draw);choose();
+</script></html>

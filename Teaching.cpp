@@ -48,6 +48,8 @@ bool bankValid(int addr, Header &h) {
   for (uint16_t n = 0; n < h.count; ++n) {
     RecordedFrame f;
     EEPROM.get(frameAddress(addr, n), f);
+    // Проверяем формат старых банков отдельно от рабочих ограничений. Иначе
+    // вместо последней записи можно незаметно выбрать более раннюю траекторию.
     if ((n == 0 ? f.ms != 0 : f.ms <= previousMs) || f.baseTenths < 750 || f.baseTenths > 2500)
       return false;
     for (uint8_t joint : f.jointHalves) if (joint > 180) return false;
@@ -150,9 +152,16 @@ Pose Teaching::pose(uint16_t n) const {
   for (uint8_t i = 1; i < AXES; ++i) p.deg[i] = float(f.jointHalves[i-1]) * 0.5f;
   return p;
 }
+bool Teaching::baseInRange() const {
+  for (uint16_t i = 0; i < count; ++i) {
+    const uint16_t angle = frames[i].baseTenths;
+    if (angle < BASE_MIN_DEG * 10 || angle > BASE_MAX_DEG * 10) return false;
+  }
+  return true;
+}
 bool Teaching::save() {
   // Пишем в другой банк. При пропадании питания load() сможет выбрать предыдущую законченную запись.
-  if (count < 2) return false;
+  if (count < 2 || !baseInRange()) return false;
   Header old = {};
   const int latest = newest(old);
   const int addr = latest == FIRST_BANK ? FIRST_BANK + BANK_BYTES : FIRST_BANK;
